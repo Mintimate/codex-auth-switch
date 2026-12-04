@@ -2328,17 +2328,20 @@ button:disabled {
 
 .select-control {
   display: inline-grid;
+  grid-template-columns: minmax(0, 1fr);
   position: relative;
+  width: 100%;
   min-width: 0;
   max-width: 100%;
   vertical-align: middle;
 }
 /* 保留原生菜单和键盘语义，统一所有下拉框的外观与箭头位置。 */
 .select-control select {
-  display: inline-block;
+  display: block;
   -webkit-appearance: none;
   appearance: none;
   width: 100%;
+  max-width: 100%;
   min-width: 0;
   min-height: 38px;
   border: 1px solid var(--border);
@@ -2346,12 +2349,11 @@ button:disabled {
   background: var(--input);
   color: var(--foreground);
   padding: 7px 12px;
-  padding-inline-end: 34px;
+  padding-inline-end: 36px;
   font: inherit;
   font-size: var(--text-body);
   line-height: var(--leading-normal);
   text-overflow: ellipsis;
-  white-space: nowrap;
   cursor: pointer;
   transition:
     border-color 140ms ease,
@@ -2374,6 +2376,7 @@ button:disabled {
 }
 .select-control > svg {
   position: absolute;
+  z-index: 1;
   top: 50%;
   inset-inline-end: 11px;
   transform: translateY(-50%);
