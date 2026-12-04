@@ -18,10 +18,24 @@ import {
   AccountQuotaSummary,
 } from "./AccountQuotaSummary";
 import { SwitchAccountButton } from "./SwitchAccountButton";
-import type { AccountQuota, AccountSummary, AppStatus } from "./api";
+import type {
+  AccountQuota,
+  AccountSummary,
+  AppStatus,
+  UsageWindow,
+} from "./api";
 import { localizeBackendError } from "./i18n";
 import type { Locale, Translate } from "./i18n";
 import { redactEmails } from "./privacy";
+import {
+  formatCount,
+  formatPlan,
+  formatRelative,
+  formatWindow,
+  remainingQuotaPercent,
+  summarizeQuotas,
+  summaryQuotaBucket,
+} from "./quotaView";
 import {
   GuideButton,
   GuideInvitation,
@@ -205,6 +219,12 @@ export function AccountsPage({
   const quotasByProfile = new Map(
     quotas?.map((quota) => [quota.profileId, quota]),
   );
+  const activeQuota = active ? (quotasByProfile.get(active.id) ?? null) : null;
+  const activePlan = formatPlan(activeQuota?.planType ?? null);
+  const activeBucket = summaryQuotaBucket(activeQuota);
+  const activeWindows = [activeBucket?.primary, activeBucket?.secondary].filter(
+    (window): window is UsageWindow => Boolean(window),
+  );
   const quotaRefreshing = quotaRefreshingIds.length > 0;
   const refreshingAccounts = loading || quotaRefreshing;
   const displayLabel = (value: string) =>
@@ -218,9 +238,6 @@ export function AccountsPage({
       aria-label={t("accountsTab")}
       aria-busy={switchingId !== null}
     >
-      <div className="page-guide-toolbar">
-        <GuideButton onClick={guide.start} disabled={!guideReady} t={t} />
-      </div>
       <GuideInvitation guide={guide} t={t} />
       <section className="hero-card">
         <div className="hero-copy" data-guide="accounts-current">
@@ -233,10 +250,38 @@ export function AccountsPage({
                 status?.activeAccountId ? t("loggedIn") : t("loggedOut")
               }
             />
+            {activePlan && (
+              <span className="account-plan-badge">{activePlan}</span>
+            )}
           </div>
-          <h2>
-            {active ? displayLabel(active.label) : t("currentAccountUnsaved")}
-          </h2>
+          <div className="hero-identity-row">
+            <h2>
+              {active ? displayLabel(active.label) : t("currentAccountUnsaved")}
+            </h2>
+            {status?.supported && activeWindows.length > 0 && (
+              <div className="hero-quota-pills">
+                {activeWindows.map((window, index) => {
+                  const remaining = remainingQuotaPercent(window);
+                  const level =
+                    remaining === null
+                      ? ""
+                      : remaining <= 15
+                        ? " is-tight"
+                        : remaining <= 40
+                          ? " is-warn"
+                          : " is-healthy";
+                  return (
+                    <span className={`hero-quota-pill${level}`} key={index}>
+                      <span>{formatWindow(window.windowMinutes, t, true)}</span>
+                      <strong>
+                        {remaining === null ? "—" : `${remaining}%`}
+                      </strong>
+                    </span>
+                  );
+                })}
+              </div>
+            )}
+          </div>
           <p>
             {active?.email
               ? privateMode
@@ -263,13 +308,15 @@ export function AccountsPage({
             }
             onClick={() => onSave(active?.label ?? t("workAccount"))}
           >
-            <Save size={16} aria-hidden="true" />
+            <Save size={15} aria-hidden="true" />
             {t("saveCurrentLoginCompact")}
           </button>
           <button
             data-guide="accounts-add"
             className="button primary hero-action"
-            aria-describedby="add-account-guide"
+            aria-describedby={
+              accounts.length === 0 ? "add-account-guide" : undefined
+            }
             title={t(
               hostedLoginEnabled
                 ? "loginNewAccountHint"
@@ -284,7 +331,7 @@ export function AccountsPage({
               )
             }
           >
-            <Plus size={16} aria-hidden="true" />
+            <Plus size={15} aria-hidden="true" />
             {t("loginNewAccount")}
           </button>
           <button
@@ -294,19 +341,23 @@ export function AccountsPage({
             disabled={isPublicDemo || busy || !status?.supported}
             onClick={onImport}
           >
-            <Download size={16} aria-hidden="true" />
+            <Download size={15} aria-hidden="true" />
             {t("importAuthCompact")}
           </button>
         </div>
-        <details className="hero-login-guide">
-          <summary>
-            {t("accountAddGuideLabel")}
-            <ChevronDown size={14} aria-hidden="true" />
-          </summary>
-          <p id="add-account-guide">
-            {t(hostedLoginEnabled ? "accountAddGuide" : "oauthAccountAddGuide")}
-          </p>
-        </details>
+        {accounts.length === 0 && (
+          <details className="hero-login-guide">
+            <summary>
+              {t("accountAddGuideLabel")}
+              <ChevronDown size={14} aria-hidden="true" />
+            </summary>
+            <p id="add-account-guide">
+              {t(
+                hostedLoginEnabled ? "accountAddGuide" : "oauthAccountAddGuide",
+              )}
+            </p>
+          </details>
+        )}
       </section>
 
       {status && !status.supported && accounts.length > 0 && (
@@ -326,23 +377,23 @@ export function AccountsPage({
         </section>
       )}
 
-      <AccountFlow
-        activeLabel={active ? displayLabel(active.label) : null}
-        status={status}
-        t={t}
-      />
-
       <section
         className="accounts-section"
         aria-labelledby="saved-accounts-title"
       >
         <div className="accounts-section-heading">
-          <h2 id="saved-accounts-title">{t("savedAccounts")}</h2>
+          <div className="accounts-heading-title">
+            <h2 id="saved-accounts-title">{t("savedAccounts")}</h2>
+            {accounts.length > 0 && (
+              <span className="accounts-count-badge">{accounts.length}</span>
+            )}
+          </div>
           <div
             className="account-list-toolbar"
             role="group"
             aria-label={t("accountListActions")}
           >
+            <GuideButton onClick={guide.start} disabled={!guideReady} t={t} />
             <button
               type="button"
               className={`text-button account-toolbar-button ${allQuotasExpanded ? "active" : ""}`}
@@ -358,9 +409,9 @@ export function AccountsPage({
               }
             >
               {allQuotasExpanded ? (
-                <ChevronsDownUp size={20} aria-hidden="true" />
+                <ChevronsDownUp size={18} aria-hidden="true" />
               ) : (
-                <ChevronsUpDown size={20} aria-hidden="true" />
+                <ChevronsUpDown size={18} aria-hidden="true" />
               )}
             </button>
             <button
@@ -373,7 +424,7 @@ export function AccountsPage({
               onClick={onRefresh}
             >
               <RefreshCw
-                size={20}
+                size={18}
                 className={refreshingAccounts ? "quota-icon-spinning" : ""}
                 aria-hidden="true"
               />
@@ -391,6 +442,13 @@ export function AccountsPage({
             {status.accounts.map((account) => {
               const accountLabel = displayLabel(account.label);
               const quota = quotasByProfile.get(account.id) ?? null;
+              const planLabel = formatPlan(quota?.planType ?? null);
+              const usageSummary = quota ? summarizeQuotas([quota]) : null;
+              const sevenDayTokens = usageSummary?.sevenDays.tokens ?? null;
+              const resetCredits =
+                quota?.success && quota.resetCredits?.availableCount
+                  ? quota.resetCredits.availableCount
+                  : null;
               const rawError = quotaRefreshErrors[account.id] ?? quota?.error;
               const refreshError = rawError
                 ? displayLabel(localizeBackendError(rawError, locale))
@@ -411,6 +469,9 @@ export function AccountsPage({
                   <div className="account-main">
                     <div className="account-title-row">
                       <h3>{accountLabel}</h3>
+                      {planLabel && (
+                        <span className="account-plan-badge">{planLabel}</span>
+                      )}
                       {account.pendingLogin && (
                         <span className="active-badge">
                           {t("hostedPendingSwitch")}
@@ -427,11 +488,35 @@ export function AccountsPage({
                           : account.email
                         : t("emailUnavailable")}
                     </p>
+                    {(sevenDayTokens !== null ||
+                      resetCredits !== null ||
+                      quota?.queriedAt) && (
+                      <div className="account-meta-strip">
+                        {sevenDayTokens !== null && (
+                          <span className="account-meta-pill">
+                            {t("accountRecent7dTokens", {
+                              tokens: formatCount(sevenDayTokens, locale),
+                            })}
+                          </span>
+                        )}
+                        {resetCredits !== null && (
+                          <span className="account-meta-pill">
+                            {t("resetCreditCount", { count: resetCredits })}
+                          </span>
+                        )}
+                        {quota?.queriedAt && (
+                          <span className="account-meta-time">
+                            {formatRelative(quota.queriedAt, locale)}
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </div>
                   <AccountQuotaSummary
                     accountLabel={accountLabel}
                     detailId={detailId}
                     expanded={expanded}
+                    locale={locale}
                     onToggle={() =>
                       setExpandedQuotaIds((current) => {
                         const next = new Set(current);
@@ -454,7 +539,7 @@ export function AccountsPage({
                         : undefined
                     }
                   >
-                    {(!account.active || account.pendingLogin) && (
+                    {!account.active || account.pendingLogin ? (
                       <SwitchAccountButton
                         disabled={isPublicDemo || busy || !status.supported}
                         switching={switchingId === account.id}
@@ -462,6 +547,14 @@ export function AccountsPage({
                         restart={autoRestart}
                         t={t}
                       />
+                    ) : (
+                      <span className="account-active-indicator">
+                        <span
+                          className="account-active-dot"
+                          aria-hidden="true"
+                        />
+                        {t("accountActiveNow")}
+                      </span>
                     )}
                     <button
                       className="account-action account-icon-action"
@@ -470,7 +563,7 @@ export function AccountsPage({
                       disabled={isPublicDemo || busy || !status.supported}
                       onClick={() => onShare(account.id, accountLabel)}
                     >
-                      <QrCode size={17} aria-hidden="true" />
+                      <QrCode size={16} aria-hidden="true" />
                     </button>
                     <button
                       className="account-action account-icon-action"
@@ -479,7 +572,7 @@ export function AccountsPage({
                       disabled={isPublicDemo || busy}
                       onClick={() => onRename(account)}
                     >
-                      <Pencil size={17} aria-hidden="true" />
+                      <Pencil size={16} aria-hidden="true" />
                     </button>
                     <button
                       className="account-action account-icon-action danger"
@@ -488,7 +581,7 @@ export function AccountsPage({
                       disabled={isPublicDemo || busy}
                       onClick={() => onRemove(account, accountLabel)}
                     >
-                      <Trash2 size={17} aria-hidden="true" />
+                      <Trash2 size={16} aria-hidden="true" />
                     </button>
                   </div>
                   <AccountQuotaDetails
@@ -581,6 +674,14 @@ export function AccountsPage({
           </div>
         )}
       </section>
+
+      <AccountFlow
+        activeLabel={active ? displayLabel(active.label) : null}
+        defaultExpanded={accounts.length === 0}
+        status={status}
+        t={t}
+      />
+
       <PageGuide guide={guide} steps={guideSteps} t={t} />
     </div>
   );

@@ -1077,5 +1077,8 @@
   "costCoverageShort": "{count}/{total} accounts",
   "costCompareBreakdownToggle": "View A / B breakdown & no-cache comparison",
   "costAddComparison": "Compare model",
-  "costRemoveComparison": "Remove comparison"
+  "costRemoveComparison": "Remove comparison",
+  "accountActiveNow": "Active now",
+  "accountRecent7dTokens": "7d: {tokens}",
+  "accountResetIn": "Resets {relative}"
 }

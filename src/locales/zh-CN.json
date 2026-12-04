@@ -1077,5 +1077,8 @@
   "costCoverageShort": "{count}/{total} 账号",
   "costCompareBreakdownToggle": "查看 A / B 费用拆解与零缓存对照",
   "costAddComparison": "对比模型",
-  "costRemoveComparison": "取消对比"
+  "costRemoveComparison": "取消对比",
+  "accountActiveNow": "当前生效中",
+  "accountRecent7dTokens": "近 7 天 {tokens}",
+  "accountResetIn": "{relative}重置"
 }

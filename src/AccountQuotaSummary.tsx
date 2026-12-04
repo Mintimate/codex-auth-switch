@@ -15,6 +15,7 @@ type SummaryProps = {
   accountLabel: string;
   detailId: string;
   expanded: boolean;
+  locale: Locale;
   onToggle: () => void;
   quota: AccountQuota | null;
   refreshing: boolean;
@@ -27,6 +28,7 @@ export function AccountQuotaSummary({
   accountLabel,
   detailId,
   expanded,
+  locale,
   onToggle,
   quota,
   refreshing,
@@ -66,10 +68,27 @@ export function AccountQuotaSummary({
       {supported && windows.length ? (
         windows.map((window, index) => {
           const remaining = remainingQuotaPercent(window);
+          const level =
+            remaining === null
+              ? ""
+              : remaining <= 15
+                ? " is-tight"
+                : remaining <= 40
+                  ? " is-warn"
+                  : " is-healthy";
           return (
-            <span className="account-quota-window" key={index}>
+            <span className={`account-quota-window${level}`} key={index}>
               <span className="account-quota-values">
-                <span>{formatWindow(window.windowMinutes, t, true)}</span>
+                <span className="account-quota-window-meta">
+                  <span>{formatWindow(window.windowMinutes, t, true)}</span>
+                  {window.resetsAt && (
+                    <small className="account-quota-reset-hint">
+                      {t("accountResetIn", {
+                        relative: formatRelative(window.resetsAt, locale),
+                      })}
+                    </small>
+                  )}
+                </span>
                 <strong>{remaining === null ? "—" : `${remaining}%`}</strong>
               </span>
               {remaining !== null && (
