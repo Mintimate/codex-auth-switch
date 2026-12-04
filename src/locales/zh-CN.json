@@ -1063,5 +1063,19 @@
   "monitorLimitCalls": "已读取调用中展示最新 {limit} 条，另有 {count} 条未展示；可调大页面展示上限。",
   "monitorUnreadable": "{count} 个日志文件或目录无法读取，请检查是否仍存在或具备访问权限。",
   "monitorInvalidLines": "跳过 {count} 条无法解析的日志记录，不计为工具执行失败。",
-  "monitorOversizedLines": "跳过 {count} 条超过 {limit} MiB 的记录；可调大单条记录上限。"
+  "monitorOversizedLines": "跳过 {count} 条超过 {limit} MiB 的记录；可调大单条记录上限。",
+  "costRateTag": "输入 ${input} · 缓存 ${cached} · 输出 ${output} / 百万",
+  "costRateTagNoCache": "输入 ${input} · 无缓存价 · 输出 ${output} / 百万",
+  "costDailyAverage": "日均 {amount}",
+  "costEffectiveRate": "均价 {amount} / 百万",
+  "costAdjustRatios": "微调比例",
+  "costCustomRatioBadge": "自定义 · 输入 {input}% · 缓存 {cache}%",
+  "costCacheSaved": "缓存节省 {percent}%",
+  "costWithoutCache": "零缓存需 {amount}",
+  "costBreakdownBarLabel": "按费用构成的占比拆分",
+  "costPresetBadge": "输入 {input}% · 缓存 {cache}%",
+  "costCoverageShort": "{count}/{total} 账号",
+  "costCompareBreakdownToggle": "查看 A / B 费用拆解与零缓存对照",
+  "costAddComparison": "对比模型",
+  "costRemoveComparison": "取消对比"
 }

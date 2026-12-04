@@ -1063,5 +1063,19 @@
   "monitorLimitCalls": "Showing the latest {limit} calls read; {count} more were omitted. Increase the display limit to include them.",
   "monitorUnreadable": "{count} log files or directories could not be read. Check their availability and access permissions.",
   "monitorInvalidLines": "Skipped {count} unparseable log records; these are not counted as tool failures.",
-  "monitorOversizedLines": "Skipped {count} records larger than {limit} MiB. Increase the record-size limit to read them."
+  "monitorOversizedLines": "Skipped {count} records larger than {limit} MiB. Increase the record-size limit to read them.",
+  "costRateTag": "In ${input} · Cache ${cached} · Out ${output} / 1M",
+  "costRateTagNoCache": "In ${input} · No cache rate · Out ${output} / 1M",
+  "costDailyAverage": "{amount} / day",
+  "costEffectiveRate": "{amount} / 1M avg",
+  "costAdjustRatios": "Adjust ratios",
+  "costCustomRatioBadge": "Custom · In {input}% · Cache {cache}%",
+  "costCacheSaved": "Cache saves {percent}%",
+  "costWithoutCache": "{amount} without cache",
+  "costBreakdownBarLabel": "Estimated cost breakdown by component",
+  "costPresetBadge": "In {input}% · Cache {cache}%",
+  "costCoverageShort": "{count}/{total} accounts",
+  "costCompareBreakdownToggle": "View A / B breakdown & no-cache comparison",
+  "costAddComparison": "Compare model",
+  "costRemoveComparison": "Remove comparison"
 }

@@ -1,21 +1,34 @@
 import { Select } from "./Select";
 import { useEffect, useId, useState } from "react";
 import { isPublicDemo } from "./runtime";
-import { ArrowLeftRight, Check, Info, RefreshCw } from "lucide-react";
+import {
+  AlertTriangle,
+  ArrowLeftRight,
+  Check,
+  Info,
+  Plus,
+  RefreshCw,
+  SlidersHorizontal,
+  X,
+} from "lucide-react";
 import { ExternalLink } from "./ExternalLink";
 import { getModelPrices } from "./api";
-import type { AccountQuota, AccountSummary, ModelPrices } from "./api";
+import type {
+  AccountQuota,
+  AccountSummary,
+  ModelPrice,
+  ModelPrices,
+} from "./api";
 import { QuotaUsageNotice } from "./QuotaUsageNotice";
 import type { Locale, Translate } from "./i18n";
 import { QuotaCostPeriod } from "./QuotaCostPeriod";
 import { GuideSpotlight } from "./PageGuide";
 import { summarizeQuotas } from "./quotaView";
 
-const periods = ["sevenDays", "thirtyDays"] as const;
-const periodKeys = {
-  sevenDays: "last7Days",
-  thirtyDays: "last30Days",
-} as const;
+const periods = [
+  { key: "sevenDays", labelKey: "last7Days", days: 7 },
+  { key: "thirtyDays", labelKey: "last30Days", days: 30 },
+] as const;
 
 const tourSteps = [
   {
@@ -120,6 +133,23 @@ function RatioControl({
   );
 }
 
+function formatRateTag(
+  price: ModelPrice,
+  rate: Intl.NumberFormat,
+  t: Translate,
+) {
+  return price.cachedInput === null
+    ? t("costRateTagNoCache", {
+        input: rate.format(price.input),
+        output: rate.format(price.output),
+      })
+    : t("costRateTag", {
+        input: rate.format(price.input),
+        cached: rate.format(price.cachedInput),
+        output: rate.format(price.output),
+      });
+}
+
 export function QuotaCostPanel({
   accounts,
   quotas,
@@ -149,6 +179,8 @@ export function QuotaCostPanel({
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
   const [linkFailed, setLinkFailed] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [compareOpen, setCompareOpen] = useState(false);
   const [profileId, setProfileId] = useState("");
   const [model, setModel] = useState("");
   const [comparisonModel, setComparisonModel] = useState("");
@@ -168,7 +200,7 @@ export function QuotaCostPanel({
     ? quotas.filter((quota) => quota.profileId === selectedId)
     : quotas;
   const summary = summarizeQuotas(selectedQuotas);
-  const hasUsage = periods.some((period) => summary[period].tokens !== null);
+  const hasUsage = periods.some(({ key }) => summary[key].tokens !== null);
   const accountCount = selectedId
     ? 1
     : new Set(accounts.map((account) => account.accountId)).size;
@@ -183,9 +215,13 @@ export function QuotaCostPanel({
   const comparisonPrice = prices.find(
     (price) => price.model === comparisonModel,
   );
-  const activePrices = prices.filter(
-    (price) => price === selectedPrice || price === comparisonPrice,
-  );
+  const activePrices = [
+    selectedPrice ? { badge: "A", price: selectedPrice } : null,
+    comparisonPrice && comparisonPrice !== selectedPrice
+      ? { badge: "B", price: comparisonPrice }
+      : null,
+  ].filter(Boolean) as { badge: string; price: ModelPrice }[];
+
   useEffect(() => {
     if (guideOpen) setTourStep(0);
   }, [guideOpen]);
@@ -223,7 +259,7 @@ export function QuotaCostPanel({
   const money = new Intl.NumberFormat(locale, {
     style: "currency",
     currency: "USD",
-    currencyDisplay: "code",
+    currencyDisplay: "narrowSymbol",
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   });
@@ -236,173 +272,296 @@ export function QuotaCostPanel({
         ? `< ${money.format(0.01)}`
         : money.format(value);
 
+  const noCacheRateModels = activePrices.filter(
+    ({ price }) =>
+      price.cachedInput === null &&
+      cachePercent > 0 &&
+      inputPercent > 0 &&
+      periods.some(({ key }) => (summary[key].tokens ?? 0) > 0),
+  );
+
   return (
     <section className="quota-cost-panel" aria-label={t("costTitle")}>
       <QuotaUsageNotice quotas={selectedQuotas} locale={locale} t={t} />
-      <div className="cost-controls cost-main-controls">
-        <div className="cost-selectors">
-          <div className="cost-field" data-cost-tour="account">
-            <label htmlFor={`${id}-account`}>{t("costAccountScope")}</label>
-            <Select
-              id={`${id}-account`}
-              value={selectedId}
-              onChange={(event) => setProfileId(event.target.value)}
+
+      <div className="cost-setup-card">
+        <div className="cost-scope-row" data-cost-tour="account">
+          <span className="cost-row-label" id={`${id}-account-label`}>
+            {t("costAccountScope")}
+          </span>
+          {accounts.length <= 4 ? (
+            <div
+              className="cost-account-pills"
+              role="group"
+              aria-labelledby={`${id}-account-label`}
             >
-              <option value="">{t("quotaActivityAllAccounts")}</option>
+              <button
+                type="button"
+                className="cost-pill-option"
+                aria-pressed={selectedId === ""}
+                onClick={() => setProfileId("")}
+              >
+                {t("quotaActivityAllAccounts")}
+              </button>
               {accounts.map((account) => (
-                <option value={account.id} key={account.id}>
+                <button
+                  type="button"
+                  key={account.id}
+                  className="cost-pill-option"
+                  aria-pressed={selectedId === account.id}
+                  onClick={() => setProfileId(account.id)}
+                >
                   {displayLabel(account.label)}
-                </option>
+                </button>
               ))}
-            </Select>
-          </div>
-          <div className="cost-field" data-cost-tour="model">
-            <label htmlFor={`${id}-model`}>{t("costReferenceModel")}</label>
-            <Select
-              id={`${id}-model`}
-              value={selectedPrice?.model ?? ""}
-              disabled={!prices.length}
-              onChange={(event) => {
-                setModel(event.target.value);
-                if (guideOpen && tourStep === 1 && event.target.value)
-                  setTourStep(2);
-              }}
-            >
-              <option value="">
-                {t(
-                  loading && !prices.length ? "costLoading" : "costChooseModel",
-                )}
-              </option>
-              {sortedPrices.map((price) => (
-                <option value={price.model} key={price.model}>
-                  {price.model}
-                </option>
-              ))}
-            </Select>
+            </div>
+          ) : (
+            <div className="cost-account-select">
+              <Select
+                id={`${id}-account`}
+                aria-labelledby={`${id}-account-label`}
+                value={selectedId}
+                onChange={(event) => setProfileId(event.target.value)}
+              >
+                <option value="">{t("quotaActivityAllAccounts")}</option>
+                {accounts.map((account) => (
+                  <option value={account.id} key={account.id}>
+                    {displayLabel(account.label)}
+                  </option>
+                ))}
+              </Select>
+            </div>
+          )}
+        </div>
+
+        <div className="cost-models-block">
+          <div className="cost-model-row" data-cost-tour="model">
+            <label className="cost-row-label" htmlFor={`${id}-model`}>
+              {compareOpen || comparisonPrice ? (
+                <span className="cost-model-badge is-a">A</span>
+              ) : null}
+              {t("costReferenceModel")}
+            </label>
+            <div className="cost-model-controls">
+              <div className="cost-model-select">
+                <Select
+                  id={`${id}-model`}
+                  value={selectedPrice?.model ?? ""}
+                  disabled={!prices.length}
+                  onChange={(event) => {
+                    setModel(event.target.value);
+                    if (guideOpen && tourStep === 1 && event.target.value)
+                      setTourStep(2);
+                  }}
+                >
+                  <option value="">
+                    {t(
+                      loading && !prices.length
+                        ? "costLoading"
+                        : "costChooseModel",
+                    )}
+                  </option>
+                  {sortedPrices.map((price) => (
+                    <option value={price.model} key={price.model}>
+                      {price.model}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+              {selectedPrice && (
+                <span className="cost-rate-inline">
+                  {formatRateTag(selectedPrice, rate, t)}
+                </span>
+              )}
+              {!compareOpen && !comparisonPrice && (
+                <button
+                  type="button"
+                  className="cost-add-compare"
+                  disabled={!prices.length}
+                  onClick={() => setCompareOpen(true)}
+                >
+                  <Plus size={14} aria-hidden="true" />
+                  {t("costAddComparison")}
+                </button>
+              )}
+            </div>
           </div>
 
-          <div className="cost-field" data-cost-tour="comparison">
-            <label htmlFor={`${id}-comparison`}>
-              {t("costComparisonModel")}
-            </label>
-            <Select
-              id={`${id}-comparison`}
-              value={comparisonPrice?.model ?? ""}
-              disabled={!prices.length}
-              onChange={(event) => setComparisonModel(event.target.value)}
+          {(compareOpen || comparisonPrice) && (
+            <div
+              className="cost-model-row is-comparison"
+              data-cost-tour="comparison"
             >
-              <option value="">{t("costChooseComparison")}</option>
-              {sortedPrices.map((price) => (
-                <option value={price.model} key={price.model}>
-                  {price.model}
-                </option>
-              ))}
-            </Select>
-          </div>
+              <label className="cost-row-label" htmlFor={`${id}-comparison`}>
+                <span className="cost-model-badge">B</span>
+                {t("costComparisonModel")}
+              </label>
+              <div className="cost-model-controls">
+                <div className="cost-model-select">
+                  <Select
+                    id={`${id}-comparison`}
+                    value={comparisonPrice?.model ?? ""}
+                    disabled={!prices.length}
+                    onChange={(event) => setComparisonModel(event.target.value)}
+                  >
+                    <option value="">{t("costChooseComparison")}</option>
+                    {sortedPrices.map((price) => (
+                      <option value={price.model} key={price.model}>
+                        {price.model}
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+                {comparisonPrice && (
+                  <span className="cost-rate-inline">
+                    {formatRateTag(comparisonPrice, rate, t)}
+                  </span>
+                )}
+                <div className="cost-compare-actions">
+                  {comparisonPrice && (
+                    <button
+                      type="button"
+                      className="text-button cost-swap"
+                      disabled={!selectedPrice}
+                      onClick={() => {
+                        setModel(comparisonModel);
+                        setComparisonModel(model);
+                      }}
+                    >
+                      <ArrowLeftRight size={13} aria-hidden="true" />
+                      {t("costSwapModels")}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="text-button cost-remove-compare"
+                    aria-label={t("costRemoveComparison")}
+                    title={t("costRemoveComparison")}
+                    onClick={() => {
+                      setComparisonModel("");
+                      setCompareOpen(false);
+                    }}
+                  >
+                    <X size={14} aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
-      </div>
-      <div className="cost-comparison-guide">
-        <p className="cost-note">{t("costModelGuide")}</p>
-        {comparisonPrice && (
-          <button
-            type="button"
-            className="text-button cost-swap"
-            disabled={!selectedPrice}
-            onClick={() => {
-              setModel(comparisonModel);
-              setComparisonModel(model);
-            }}
-          >
-            <ArrowLeftRight size={14} aria-hidden="true" />
-            {t("costSwapModels")}
-          </button>
-        )}
-      </div>
-      <fieldset className="cost-presets">
-        <legend>{t("costTaskPresets")}</legend>
-        <div className="cost-preset-options" data-cost-tour="presets">
-          {taskPresets.map((preset) => (
+
+        <fieldset className="cost-presets">
+          <div className="cost-presets-header">
+            <legend>{t("costTaskPresets")}</legend>
             <button
               type="button"
-              className="cost-preset"
-              key={preset.label}
-              aria-pressed={selectedPreset === preset}
-              onClick={() => {
-                setInputPercent(preset.input);
-                setCachePercent(preset.cache);
-                if (guideOpen && tourStep === 2) setTourStep(3);
-              }}
+              className={`cost-ratio-toggle${!selectedPreset || advancedOpen ? " is-active" : ""}`}
+              aria-expanded={advancedOpen}
+              aria-controls={`${id}-ratio-drawer`}
+              onClick={() => setAdvancedOpen((open) => !open)}
             >
-              <span className="cost-preset-title">
-                <strong>{t(preset.label)}</strong>
-                <Check size={16} aria-hidden="true" />
+              <SlidersHorizontal size={14} aria-hidden="true" />
+              <span>
+                {!selectedPreset
+                  ? t("costCustomRatioBadge", {
+                      input: percent.format(inputPercent),
+                      cache: percent.format(cachePercent),
+                    })
+                  : t("costAdjustRatios")}
               </span>
-              <span>{t(preset.description)}</span>
             </button>
-          ))}
-        </div>
-        <p className="cost-note">{t("costPresetGuide")}</p>
-        {!selectedPreset && (
-          <p className="cost-note" role="status">
-            {t("costPresetCustomHint")}
-          </p>
-        )}
-      </fieldset>
+          </div>
+          <div className="cost-preset-options" data-cost-tour="presets">
+            {taskPresets.map((preset) => (
+              <button
+                type="button"
+                className="cost-preset"
+                key={preset.label}
+                aria-pressed={selectedPreset === preset}
+                onClick={() => {
+                  setInputPercent(preset.input);
+                  setCachePercent(preset.cache);
+                  if (guideOpen && tourStep === 2) setTourStep(3);
+                }}
+              >
+                <span className="cost-preset-title">
+                  <strong>{t(preset.label)}</strong>
+                  <Check size={15} aria-hidden="true" />
+                </span>
+                <span className="cost-preset-desc">
+                  {t(preset.description)}
+                </span>
+                <span className="cost-preset-ratios">
+                  {t("costPresetBadge", {
+                    input: percent.format(preset.input),
+                    cache: percent.format(preset.cache),
+                  })}
+                </span>
+              </button>
+            ))}
+          </div>
+        </fieldset>
 
-      <details className="cost-details cost-advanced">
-        <summary>{t("costAdvancedSettings")}</summary>
-        <p className="cost-note">{t("costAdvancedGuide")}</p>
-        <div className="cost-controls">
-          <RatioControl
-            id={`${id}-input`}
-            label={t("costInputRatio", {
-              input: percent.format(inputPercent),
-              output: percent.format(100 - inputPercent),
-            })}
-            value={inputPercent}
-            onChange={setInputPercent}
-          />
-          <RatioControl
-            id={`${id}-cache`}
-            label={t("costCacheRatio", {
-              cache: percent.format(cachePercent),
-            })}
-            value={cachePercent}
-            onChange={setCachePercent}
-          />
-        </div>
-        <p className="cost-note">{t("costCacheRatioHint")}</p>
-        <p className="cost-preset-hint">
-          {t(selectedPreset?.hint ?? "costPresetCustomHint")}
-        </p>
-        <p className="cost-note">{t("costPresetDisclaimer")}</p>
-      </details>
-      {stale && (
-        <p className="cost-warning" role="status">
-          {t("costStaleUsage")}
-        </p>
-      )}
-      {(failed || pricing?.warning) && (
-        <p className="cost-warning" role="status">
-          {t(
-            failed
-              ? "costLoadFailed"
-              : pricing?.warning === "cacheWriteFailed"
-                ? "costCacheWriteFailed"
-                : "costRefreshFailed",
+        {advancedOpen && (
+          <div id={`${id}-ratio-drawer`} className="cost-ratio-drawer">
+            <div className="cost-controls">
+              <RatioControl
+                id={`${id}-input`}
+                label={t("costInputRatio", {
+                  input: percent.format(inputPercent),
+                  output: percent.format(100 - inputPercent),
+                })}
+                value={inputPercent}
+                onChange={setInputPercent}
+              />
+              <RatioControl
+                id={`${id}-cache`}
+                label={t("costCacheRatio", {
+                  cache: percent.format(cachePercent),
+                })}
+                value={cachePercent}
+                onChange={setCachePercent}
+              />
+            </div>
+            <p className="cost-note">{t("costCacheRatioHint")}</p>
+            <p className="cost-preset-hint">
+              {t(selectedPreset?.hint ?? "costPresetCustomHint")}
+            </p>
+          </div>
+        )}
+      </div>
+
+      {(stale ||
+        failed ||
+        pricing?.warning ||
+        noCacheRateModels.length > 0) && (
+        <div className="cost-banners">
+          {stale && (
+            <div className="cost-banner" role="status">
+              <AlertTriangle size={15} aria-hidden="true" />
+              <span>{t("costStaleUsage")}</span>
+            </div>
           )}
-        </p>
-      )}
-      {activePrices
-        .filter((price) => price.cachedInput === null)
-        .map((price) =>
-          cachePercent > 0 &&
-          inputPercent > 0 &&
-          periods.some((period) => (summary[period].tokens ?? 0) > 0) ? (
-            <div className="cost-warning" key={price.model} role="status">
-              <p>
+          {(failed || pricing?.warning) && (
+            <div className="cost-banner" role="status">
+              <AlertTriangle size={15} aria-hidden="true" />
+              <span>
+                {t(
+                  failed
+                    ? "costLoadFailed"
+                    : pricing?.warning === "cacheWriteFailed"
+                      ? "costCacheWriteFailed"
+                      : "costRefreshFailed",
+                )}
+              </span>
+            </div>
+          )}
+          {noCacheRateModels.map(({ price }) => (
+            <div className="cost-banner" key={price.model} role="status">
+              <AlertTriangle size={15} aria-hidden="true" />
+              <span>
                 {price.model} · {t("costNoCacheRate")}
-              </p>
+              </span>
               <button
                 type="button"
                 className="text-button"
@@ -411,8 +570,9 @@ export function QuotaCostPanel({
                 {t("costUseNoCache")}
               </button>
             </div>
-          ) : null,
-        )}
+          ))}
+        </div>
+      )}
 
       <div className="cost-results" aria-busy={usageLoading}>
         <div className="cost-results-heading">
@@ -455,11 +615,12 @@ export function QuotaCostPanel({
           </div>
         ) : (
           <div className="cost-periods" data-cost-tour="result">
-            {periods.map((period) => (
+            {periods.map(({ key, labelKey, days }) => (
               <QuotaCostPeriod
-                key={period}
-                title={t(periodKeys[period])}
-                usage={summary[period]}
+                key={key}
+                title={t(labelKey)}
+                days={days}
+                usage={summary[key]}
                 accountCount={accountCount}
                 referencePrice={selectedPrice}
                 comparisonPrice={comparisonPrice}
@@ -473,83 +634,92 @@ export function QuotaCostPanel({
           </div>
         )}
       </div>
-      <div className="cost-guide-note">
-        <Info size={18} aria-hidden="true" />
-        <p>{t("costResultGuide")}</p>
-      </div>
-      {comparisonPrice && (
-        <p className="cost-note">{t("costComparisonHint")}</p>
-      )}
-      <details className="cost-details">
-        <summary>{t("costDetails")}</summary>
-        <p className="cost-note">{t("costUsagePeriodHint")}</p>
-        <p className="cost-note">{t("costAssumptionsHint")}</p>
-        <p className="cost-note">{t("costScenariosHint")}</p>
-        {activePrices.map((price) => (
-          <p className="cost-note" key={price.model}>
-            {t("costSelectedRates", {
-              model: price.model,
-              input: rate.format(price.input),
-              cached:
-                price.cachedInput === null
-                  ? "—"
-                  : rate.format(price.cachedInput),
-              output: rate.format(price.output),
-            })}
-          </p>
-        ))}
-        <p className="cost-note">{t("costDisclaimer")}</p>
-        <p className="cost-note">{t("costRatesHint")}</p>
-        <div className="cost-source">
-          <ExternalLink
-            className="text-button"
-            href="https://developers.openai.com/api/docs/pricing"
-            onOpen={() => setLinkFailed(false)}
-            onOpenError={() => setLinkFailed(true)}
-          >
-            {t("costSource")}
-          </ExternalLink>
-          <ExternalLink
-            className="text-button"
-            href="https://developers.openai.com/api/docs/guides/prompt-caching#multi-turn-agent"
-            onOpen={() => setLinkFailed(false)}
-            onOpenError={() => setLinkFailed(true)}
-          >
-            {t("costCacheSource")}
-          </ExternalLink>
+
+      <footer className="cost-footer">
+        <div className="cost-guide-note">
+          <Info size={16} aria-hidden="true" />
+          <p>{t("costResultGuide")}</p>
         </div>
-        {linkFailed && (
-          <p className="cost-warning" role="status">
-            {t("costLinkFailed")}
-          </p>
+        {comparisonPrice && (
+          <p className="cost-note">{t("costComparisonHint")}</p>
         )}
-      </details>
-      <div className="cost-pricing-status">
-        <span>
-          {pricing
-            ? t(
-                pricing.source === "bundled"
-                  ? "costBundledDate"
-                  : "costUpdatedDate",
-                {
-                  date: new Date(pricing.updatedAt * 1000).toLocaleString(
-                    locale,
-                  ),
-                },
-              )
-            : t(loading ? "costLoading" : "costPricesUnavailable")}
-        </span>
-        <button
-          type="button"
-          className="text-button cost-refresh"
-          disabled={isPublicDemo || loading}
-          title={isPublicDemo ? t("demoDesktopOnly") : undefined}
-          onClick={() => void refresh()}
-        >
-          <RefreshCw size={14} aria-hidden="true" />
-          {t(loading ? "costLoading" : "costRefresh")}
-        </button>
-      </div>
+        <div className="cost-footer-meta">
+          <details className="cost-details">
+            <summary>{t("costDetails")}</summary>
+            <div className="cost-details-body">
+              <p className="cost-note">{t("costModelGuide")}</p>
+              <p className="cost-note">{t("costUsagePeriodHint")}</p>
+              <p className="cost-note">{t("costAssumptionsHint")}</p>
+              <p className="cost-note">{t("costScenariosHint")}</p>
+              {activePrices.map(({ price }) => (
+                <p className="cost-note" key={price.model}>
+                  {t("costSelectedRates", {
+                    model: price.model,
+                    input: rate.format(price.input),
+                    cached:
+                      price.cachedInput === null
+                        ? "—"
+                        : rate.format(price.cachedInput),
+                    output: rate.format(price.output),
+                  })}
+                </p>
+              ))}
+              <p className="cost-note">{t("costDisclaimer")}</p>
+              <p className="cost-note">{t("costRatesHint")}</p>
+              <div className="cost-source">
+                <ExternalLink
+                  className="text-button"
+                  href="https://developers.openai.com/api/docs/pricing"
+                  onOpen={() => setLinkFailed(false)}
+                  onOpenError={() => setLinkFailed(true)}
+                >
+                  {t("costSource")}
+                </ExternalLink>
+                <ExternalLink
+                  className="text-button"
+                  href="https://developers.openai.com/api/docs/guides/prompt-caching#multi-turn-agent"
+                  onOpen={() => setLinkFailed(false)}
+                  onOpenError={() => setLinkFailed(true)}
+                >
+                  {t("costCacheSource")}
+                </ExternalLink>
+              </div>
+              {linkFailed && (
+                <p className="cost-warning" role="status">
+                  {t("costLinkFailed")}
+                </p>
+              )}
+            </div>
+          </details>
+          <div className="cost-pricing-status">
+            <span>
+              {pricing
+                ? t(
+                    pricing.source === "bundled"
+                      ? "costBundledDate"
+                      : "costUpdatedDate",
+                    {
+                      date: new Date(pricing.updatedAt * 1000).toLocaleString(
+                        locale,
+                      ),
+                    },
+                  )
+                : t(loading ? "costLoading" : "costPricesUnavailable")}
+            </span>
+            <button
+              type="button"
+              className="text-button cost-refresh"
+              disabled={isPublicDemo || loading}
+              title={isPublicDemo ? t("demoDesktopOnly") : undefined}
+              onClick={() => void refresh()}
+            >
+              <RefreshCw size={14} aria-hidden="true" />
+              {t(loading ? "costLoading" : "costRefresh")}
+            </button>
+          </div>
+        </div>
+      </footer>
+
       {guideOpen && (
         <GuideSpotlight
           targetSelector={
