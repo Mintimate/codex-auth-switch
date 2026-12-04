@@ -1,6 +1,6 @@
 .monitor-page {
   display: grid;
-  gap: 20px;
+  gap: 14px;
   min-width: 0;
 }
 .monitor-heading,
@@ -49,23 +49,61 @@
   padding: 0 3px;
 }
 .monitor-read-controls,
-.monitor-read-controls label,
+.monitor-read-actions,
 .monitor-read-controls button,
 .monitor-settings-actions {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 .monitor-read-controls {
   justify-content: space-between;
 }
-.monitor-read-controls label > span:first-child {
-  font-size: var(--text-caption);
-  color: var(--muted);
+.monitor-range-pills {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
 }
-.monitor-read-controls select {
-  min-width: 155px;
+.monitor-range-pill {
+  padding: 5px 11px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-caption);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  transition:
+    border-color 140ms ease,
+    background 140ms ease,
+    color 140ms ease;
+}
+.monitor-range-pill:hover {
+  border-color: var(--border-strong);
+  color: var(--foreground);
+}
+.monitor-range-pill[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-deep);
+  font-weight: var(--weight-semibold);
+}
+.monitor-range-pill:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.monitor-updated-inline {
+  color: var(--muted-soft);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+}
+.monitor-settings-toggle.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-deep);
 }
 .monitor-read-settings {
   padding: 22px;
@@ -114,15 +152,18 @@
   margin-right: auto;
 }
 .monitor-notice.monitor-coverage {
-  align-items: flex-start;
+  align-items: center;
   flex-wrap: wrap;
+  padding: 10px 14px;
+  font-size: var(--text-caption);
 }
 .monitor-coverage > div {
   flex: 1 1 300px;
 }
 .monitor-coverage ul {
-  padding-left: 20px;
-  margin: 7px 0 0;
+  padding-left: 16px;
+  margin: 4px 0 0;
+  line-height: var(--leading-normal);
 }
 .monitor-notice.is-info {
   background: var(--surface);
@@ -147,19 +188,19 @@
 .monitor-metrics {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 14px;
+  gap: 10px;
 }
 .monitor-metric,
 .monitor-card,
 .monitor-empty {
   border: 1px solid var(--border);
   background: var(--card);
-  border-radius: 18px;
-  box-shadow: 0 3px 12px var(--accent-shadow);
+  border-radius: 16px;
+  box-shadow: var(--shadow);
   min-width: 0;
 }
 .monitor-metric {
-  padding: 20px;
+  padding: 13px 16px;
 }
 .monitor-metric.is-primary {
   background: var(--surface-active);
@@ -169,61 +210,64 @@
 .monitor-metric > small {
   color: var(--muted);
   font-size: var(--text-caption);
-  line-height: 1.6;
+  line-height: 1.5;
 }
 .monitor-metric > span {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
 }
 .monitor-metric > strong {
   display: block;
-  margin: 12px 0 6px;
-  font-size: clamp(24px, 2.5vw, 34px);
-  letter-spacing: -0.04em;
+  margin: 6px 0 0;
+  font-size: clamp(20px, 2vw, 26px);
+  letter-spacing: -0.03em;
   font-variant-numeric: tabular-nums;
+  line-height: var(--leading-tight);
 }
 .monitor-metric .has-failures {
   color: var(--danger);
 }
 .monitor-overview {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 255px;
-  gap: 18px;
+  grid-template-columns: minmax(0, 1fr) 248px;
+  gap: 14px;
   align-items: stretch;
 }
 .monitor-card-heading {
-  padding: 20px 22px 16px;
+  padding: 16px 18px 12px;
 }
 .monitor-card-heading h3 {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   margin: 0;
   font-size: var(--text-heading);
 }
 .monitor-card-heading p {
-  margin: 6px 0 0;
+  margin: 4px 0 0;
   color: var(--muted);
   font-size: var(--text-caption);
-  line-height: 1.6;
+  line-height: 1.5;
 }
 .monitor-graph-picker {
-  width: 300px;
+  width: 260px;
   max-width: 100%;
   min-width: 0;
 }
+.monitor-graph-picker .select-control {
+  width: 100%;
+}
 .monitor-graph-picker select {
   width: 100%;
-  text-overflow: ellipsis;
   font-size: var(--text-caption);
-  min-height: 34px;
-  padding-top: 6px;
-  padding-bottom: 6px;
+  min-height: 32px;
+  padding-top: 5px;
+  padding-bottom: 5px;
 }
 .monitor-graph-scroll {
   overflow-x: auto;
-  padding: 10px 22px 15px;
+  padding: 6px 18px 14px;
 }
 .monitor-graph-labels {
   display: grid;
@@ -248,15 +292,18 @@
 .monitor-edges path {
   fill: none;
   stroke: var(--muted-soft);
-  stroke-width: 1.3px;
-  opacity: 0.35;
+  stroke-width: 1.2px;
+  opacity: 0.24;
   stroke-dasharray: 4 5;
   vector-effect: non-scaling-stroke;
+  transition:
+    opacity 160ms ease,
+    stroke 160ms ease;
 }
 .monitor-edges path.selected {
   stroke: var(--accent);
-  opacity: 0.8;
-  stroke-width: 1.8px;
+  opacity: 0.9;
+  stroke-width: 2px;
   stroke-dasharray: none;
 }
 .monitor-node {
@@ -265,14 +312,17 @@
   align-items: center;
   gap: 8px;
   width: 28%;
-  height: 48px;
-  padding: 10px;
+  height: 44px;
+  padding: 8px 10px;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: 11px;
   background: var(--card-solid);
   color: var(--foreground);
   font-size: var(--text-caption);
   text-align: left;
+  transition:
+    border-color 140ms ease,
+    background 140ms ease;
 }
 .monitor-node > svg {
   flex-shrink: 0;
@@ -345,14 +395,14 @@
   flex-shrink: 0;
 }
 .monitor-tools {
-  padding-bottom: 14px;
+  padding-bottom: 10px;
 }
 .monitor-tool-summary {
   display: grid;
-  gap: 8px;
-  width: calc(100% - 28px);
-  margin: 0 14px 4px;
-  padding: 12px 9px;
+  gap: 4px;
+  width: calc(100% - 24px);
+  margin: 0 12px 3px;
+  padding: 8px 9px;
   border: 1px solid transparent;
   border-radius: 10px;
   background: transparent;
