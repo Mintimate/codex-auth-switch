@@ -1109,5 +1109,10 @@
   "configTomlPreviewHint": "Shows only allowlisted keys managed on this page; all other custom entries remain untouched.",
   "configTomlCopy": "Copy snippet",
   "configTomlCopied": "Copied",
-  "configActiveOverrides": "{count} overrides"
+  "configActiveOverrides": "{count} overrides",
+  "usageDailyAvg": "{tokens} / day",
+  "usageCacheHitRate": "Cache {percent}%",
+  "usageReasoningShare": "Reasoning {percent}%",
+  "usagePeakDay": "Peak {tokens}",
+  "usageInputOutputLegend": "In {input} · Out {output}"
 }

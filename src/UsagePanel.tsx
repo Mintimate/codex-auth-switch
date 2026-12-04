@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { LocalUsageStats, ModelProviderState, TokenBreakdown } from "./api";
 import { Locale, Translate } from "./i18n";
 import { redactEmails } from "./privacy";
@@ -24,23 +25,55 @@ const SKELETON_TREND_BARS = Array.from({ length: 14 });
 function MetricCard({
   label,
   tokens,
+  days,
   compactNumber,
   fullNumber,
+  t,
   emphasis = false,
 }: {
   label: string;
   tokens: TokenBreakdown;
+  days?: number;
   compactNumber: Intl.NumberFormat;
   fullNumber: Intl.NumberFormat;
+  t: Translate;
   emphasis?: boolean;
 }) {
+  const cacheRate =
+    tokens.inputTokens > 0
+      ? Math.round((tokens.cachedInputTokens / tokens.inputTokens) * 100)
+      : null;
+  const dailyAvg =
+    days && days > 1 && tokens.totalTokens > 0
+      ? Math.round(tokens.totalTokens / days)
+      : null;
+
   return (
     <article className={`usage-metric ${emphasis ? "emphasis" : ""}`}>
-      <span>{label}</span>
-      <strong title={`${fullNumber.format(tokens.totalTokens)} tokens`}>
-        {compactNumber.format(tokens.totalTokens)}
-      </strong>
-      <small>tokens</small>
+      <div className="usage-metric-header">
+        <span>{label}</span>
+        {cacheRate !== null && cacheRate > 0 && (
+          <span className="usage-cache-pill">
+            {t("usageCacheHitRate", { percent: cacheRate })}
+          </span>
+        )}
+      </div>
+      <div className="usage-metric-value">
+        <strong title={`${fullNumber.format(tokens.totalTokens)} tokens`}>
+          {compactNumber.format(tokens.totalTokens)}
+        </strong>
+        <small>tokens</small>
+      </div>
+      {(dailyAvg !== null || tokens.totalTokens > 0) && (
+        <div className="usage-metric-sub">
+          {dailyAvg !== null
+            ? t("usageDailyAvg", { tokens: compactNumber.format(dailyAvg) })
+            : t("usageInputOutputLegend", {
+                input: compactNumber.format(tokens.inputTokens),
+                output: compactNumber.format(tokens.outputTokens),
+              })}
+        </div>
+      )}
     </article>
   );
 }
@@ -120,16 +153,55 @@ export function UsagePanel({
   t,
   modelProvider,
 }: UsagePanelProps) {
+  const [hoveredDate, setHoveredDate] = useState<string | null>(null);
   const compactNumber = new Intl.NumberFormat(locale, {
     notation: "compact",
     maximumFractionDigits: 1,
   });
   const fullNumber = new Intl.NumberFormat(locale);
-  const maxDaily = Math.max(
-    1,
-    ...(usage?.daily.map((day) => day.tokens.totalTokens) ?? []),
-  );
+  const daily = usage?.daily ?? [];
+  const maxDaily = Math.max(1, ...daily.map((day) => day.tokens.totalTokens));
+  const peakDaily = Math.max(0, ...daily.map((day) => day.tokens.totalTokens));
+  const avgDaily = daily.length
+    ? Math.round(
+        daily.reduce((sum, day) => sum + day.tokens.totalTokens, 0) /
+          daily.length,
+      )
+    : 0;
+  const avgLinePercent =
+    peakDaily > 0 ? Math.min(96, Math.max(6, (avgDaily / maxDaily) * 100)) : 0;
+  const inspectedDay = hoveredDate
+    ? (daily.find((day) => day.date === hoveredDate) ?? null)
+    : null;
+
   const breakdown = usage?.thirtyDays;
+  const breakdownTotal = breakdown
+    ? breakdown.inputTokens + breakdown.outputTokens
+    : 0;
+  const inputShare =
+    breakdown && breakdownTotal > 0
+      ? Math.round((breakdown.inputTokens / breakdownTotal) * 100)
+      : 0;
+  const outputShare = breakdownTotal > 0 ? 100 - inputShare : 0;
+  const cacheInInputShare =
+    breakdown && breakdown.inputTokens > 0
+      ? Math.min(
+          100,
+          Math.round(
+            (breakdown.cachedInputTokens / breakdown.inputTokens) * 100,
+          ),
+        )
+      : 0;
+  const reasoningInOutputShare =
+    breakdown && breakdown.outputTokens > 0
+      ? Math.min(
+          100,
+          Math.round(
+            (breakdown.reasoningOutputTokens / breakdown.outputTokens) * 100,
+          ),
+        )
+      : 0;
+
   const guideVariant = error
     ? "error"
     : !usage
@@ -261,19 +333,24 @@ export function UsagePanel({
               tokens={usage.today}
               compactNumber={compactNumber}
               fullNumber={fullNumber}
+              t={t}
               emphasis
             />
             <MetricCard
               label={t("last7Days")}
               tokens={usage.sevenDays}
+              days={7}
               compactNumber={compactNumber}
               fullNumber={fullNumber}
+              t={t}
             />
             <MetricCard
               label={t("last30Days")}
               tokens={usage.thirtyDays}
+              days={30}
               compactNumber={compactNumber}
               fullNumber={fullNumber}
+              t={t}
             />
           </div>
 
@@ -282,24 +359,108 @@ export function UsagePanel({
               <div className="usage-card-title">
                 <div>
                   <strong>{t("trend14Days")}</strong>
-                  <span>{t("usageEvents", { count: usage.eventsCount })}</span>
+                  <span>
+                    {t("usageEvents", { count: usage.eventsCount })} ·{" "}
+                    {t("sessionFiles", { count: usage.filesScanned })}
+                  </span>
                 </div>
-                <small>
-                  {t("sessionFiles", { count: usage.filesScanned })}
-                </small>
+                <div className="trend-meta-badge">
+                  {inspectedDay ? (
+                    <>
+                      <strong>{inspectedDay.date.slice(5)}</strong>
+                      <span>
+                        {compactNumber.format(inspectedDay.tokens.totalTokens)}
+                      </span>
+                    </>
+                  ) : peakDaily > 0 ? (
+                    <>
+                      <span>
+                        {t("usagePeakDay", {
+                          tokens: compactNumber.format(peakDaily),
+                        })}
+                      </span>
+                    </>
+                  ) : null}
+                </div>
               </div>
-              <div className="trend-bars" aria-label={t("trendAria")}>
-                {usage.daily.map((day) => (
-                  <div className="trend-column" key={day.date}>
-                    <span
-                      title={`${day.date} · ${fullNumber.format(day.tokens.totalTokens)} tokens`}
-                      style={{
-                        height: `${Math.max(5, (day.tokens.totalTokens / maxDaily) * 100)}%`,
-                      }}
-                    />
-                    <small>{day.date.slice(8)}</small>
+              <div className="trend-chart-wrap">
+                {avgDaily > 0 && (
+                  <div
+                    className="trend-avg-line"
+                    style={{ bottom: `calc(${avgLinePercent}% + 18px)` }}
+                    aria-hidden="true"
+                  >
+                    <span>
+                      {t("usageDailyAvg", {
+                        tokens: compactNumber.format(avgDaily),
+                      })}
+                    </span>
                   </div>
-                ))}
+                )}
+                <div
+                  className="trend-bars"
+                  aria-label={t("trendAria")}
+                  onMouseLeave={() => setHoveredDate(null)}
+                >
+                  {daily.map((day, index) => {
+                    const total = day.tokens.totalTokens;
+                    const heightPct =
+                      total > 0 ? Math.max(6, (total / maxDaily) * 100) : 3;
+                    const ioSum =
+                      day.tokens.inputTokens + day.tokens.outputTokens;
+                    const outputPct =
+                      ioSum > 0 ? (day.tokens.outputTokens / ioSum) * 100 : 0;
+                    const isLatest = index === daily.length - 1;
+                    const isPeak = peakDaily > 0 && total === peakDaily;
+                    const isHovered = hoveredDate === day.date;
+                    return (
+                      <div
+                        className={`trend-column${isLatest ? " is-latest" : ""}${isPeak ? " is-peak" : ""}${isHovered ? " is-hovered" : ""}`}
+                        key={day.date}
+                        onMouseEnter={() => setHoveredDate(day.date)}
+                        title={`${day.date} · ${fullNumber.format(total)} tokens (${t("usageInputOutputLegend", { input: compactNumber.format(day.tokens.inputTokens), output: compactNumber.format(day.tokens.outputTokens) })})`}
+                      >
+                        <div className="trend-bar-slot">
+                          <div
+                            className="trend-bar-stack"
+                            style={{ height: `${heightPct}%` }}
+                          >
+                            {outputPct > 0 && (
+                              <span
+                                className="trend-bar-output"
+                                style={{ height: `${outputPct}%` }}
+                              />
+                            )}
+                            <span className="trend-bar-input" />
+                          </div>
+                        </div>
+                        <small>{day.date.slice(8)}</small>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+              <div className="trend-legend">
+                <span>
+                  <i className="is-input" aria-hidden="true" />
+                  {t("input")}
+                </span>
+                <span>
+                  <i className="is-output" aria-hidden="true" />
+                  {t("output")}
+                </span>
+                {inspectedDay && (
+                  <span className="trend-legend-detail">
+                    {t("usageInputOutputLegend", {
+                      input: compactNumber.format(
+                        inspectedDay.tokens.inputTokens,
+                      ),
+                      output: compactNumber.format(
+                        inspectedDay.tokens.outputTokens,
+                      ),
+                    })}
+                  </span>
+                )}
               </div>
             </article>
 
@@ -311,173 +472,240 @@ export function UsagePanel({
                     <span>{t("breakdownHint")}</span>
                   </div>
                 </div>
-                <dl className="breakdown-list">
-                  <div>
-                    <dt>{t("input")}</dt>
-                    <dd>{compactNumber.format(breakdown.inputTokens)}</dd>
+
+                {breakdownTotal > 0 && (
+                  <div className="usage-io-ratio">
+                    <div className="usage-io-bar" aria-hidden="true">
+                      <span
+                        className="is-input"
+                        style={{ width: `${inputShare}%` }}
+                      />
+                      <span
+                        className="is-output"
+                        style={{ width: `${outputShare}%` }}
+                      />
+                    </div>
+                    <div className="usage-io-labels">
+                      <span>
+                        {t("input")} <b>{inputShare}%</b>
+                      </span>
+                      <span>
+                        {t("output")} <b>{outputShare}%</b>
+                      </span>
+                    </div>
                   </div>
-                  <div>
-                    <dt>{t("cachedInput")}</dt>
-                    <dd>{compactNumber.format(breakdown.cachedInputTokens)}</dd>
+                )}
+
+                <div className="usage-subset-cards">
+                  <div className="usage-subset-card">
+                    <div className="usage-subset-head">
+                      <span>{t("input")}</span>
+                      <strong>
+                        {compactNumber.format(breakdown.inputTokens)}
+                      </strong>
+                    </div>
+                    <div className="usage-subset-track" aria-hidden="true">
+                      <span
+                        className="is-cache"
+                        style={{ width: `${cacheInInputShare}%` }}
+                      />
+                    </div>
+                    <div className="usage-subset-foot">
+                      <span>
+                        {t("cachedInput")}{" "}
+                        <b>
+                          {compactNumber.format(breakdown.cachedInputTokens)}
+                        </b>
+                      </span>
+                      <span className="usage-subset-pct is-cache">
+                        {t("usageCacheHitRate", { percent: cacheInInputShare })}
+                      </span>
+                    </div>
                   </div>
-                  <div>
-                    <dt>{t("output")}</dt>
-                    <dd>{compactNumber.format(breakdown.outputTokens)}</dd>
+
+                  <div className="usage-subset-card">
+                    <div className="usage-subset-head">
+                      <span>{t("output")}</span>
+                      <strong>
+                        {compactNumber.format(breakdown.outputTokens)}
+                      </strong>
+                    </div>
+                    <div className="usage-subset-track" aria-hidden="true">
+                      <span
+                        className="is-reasoning"
+                        style={{ width: `${reasoningInOutputShare}%` }}
+                      />
+                    </div>
+                    <div className="usage-subset-foot">
+                      <span>
+                        {t("reasoningOutput")}{" "}
+                        <b>
+                          {compactNumber.format(
+                            breakdown.reasoningOutputTokens,
+                          )}
+                        </b>
+                      </span>
+                      <span className="usage-subset-pct">
+                        {t("usageReasoningShare", {
+                          percent: reasoningInOutputShare,
+                        })}
+                      </span>
+                    </div>
                   </div>
-                  <div>
-                    <dt>{t("reasoningOutput")}</dt>
-                    <dd>
-                      {compactNumber.format(breakdown.reasoningOutputTokens)}
-                    </dd>
-                  </div>
-                </dl>
+                </div>
               </article>
             )}
           </div>
 
-          <div
-            className="local-attribution-heading"
-            data-guide="usage-attribution"
-          >
-            <div>
-              <strong>{t("modelProviderAttribution")}</strong>
-              <span>{t("modelProviderAttributionHint")}</span>
-            </div>
-            {!privateMode && modelProvider?.activeProvider && (
-              <small>
-                {t("modelProviderCurrent", {
-                  provider: modelProvider.activeProvider,
-                })}
-              </small>
-            )}
-          </div>
-          {usage.byProvider && usage.byProvider.length ? (
-            <div className="local-attribution-list">
-              {usage.byProvider.map((provider, index) => {
-                const share =
-                  usage.thirtyDays.totalTokens > 0
-                    ? (provider.tokens.totalTokens /
-                        usage.thirtyDays.totalTokens) *
-                      100
-                    : 0;
-                const privateProviderIndex = usage
-                  .byProvider!.slice(0, index + 1)
-                  .filter((item) => item.kind === "thirdParty").length;
-                const label =
-                  privateMode && provider.kind === "thirdParty"
-                    ? t("modelProviderPrivate", {
-                        index: privateProviderIndex,
-                      })
-                    : provider.kind === "openai"
-                      ? t("modelProviderOpenai")
-                      : provider.kind === "unattributed"
-                        ? t("modelProviderUnattributed")
-                        : provider.label;
-                const quotaHint =
-                  provider.kind === "unattributed"
-                    ? t("modelProviderUnattributedHint")
-                    : t("modelProviderQuotaUnknown");
-                return (
-                  <article
-                    className={`local-attribution-row provider-${provider.kind}`}
-                    key={provider.id}
-                  >
-                    <div>
-                      <strong>{label}</strong>
-                      <span>{quotaHint}</span>
-                      {!privateMode && provider.host && (
-                        <small className="model-provider-host">
-                          {provider.host}
-                        </small>
-                      )}
-                    </div>
-                    <div className="local-attribution-value">
-                      <b
-                        title={`${fullNumber.format(provider.tokens.totalTokens)} tokens`}
+          <div className="usage-attribution-grid">
+            <section
+              className="usage-attribution-card"
+              data-guide="usage-attribution"
+            >
+              <div className="usage-card-title">
+                <div>
+                  <strong>{t("modelProviderAttribution")}</strong>
+                  <span>{t("modelProviderAttributionHint")}</span>
+                </div>
+                {!privateMode && modelProvider?.activeProvider && (
+                  <small>
+                    {t("modelProviderCurrent", {
+                      provider: modelProvider.activeProvider,
+                    })}
+                  </small>
+                )}
+              </div>
+              {usage.byProvider && usage.byProvider.length ? (
+                <div className="local-attribution-list">
+                  {usage.byProvider.map((provider, index) => {
+                    const share =
+                      usage.thirtyDays.totalTokens > 0
+                        ? (provider.tokens.totalTokens /
+                            usage.thirtyDays.totalTokens) *
+                          100
+                        : 0;
+                    const privateProviderIndex = usage
+                      .byProvider!.slice(0, index + 1)
+                      .filter((item) => item.kind === "thirdParty").length;
+                    const label =
+                      privateMode && provider.kind === "thirdParty"
+                        ? t("modelProviderPrivate", {
+                            index: privateProviderIndex,
+                          })
+                        : provider.kind === "openai"
+                          ? t("modelProviderOpenai")
+                          : provider.kind === "unattributed"
+                            ? t("modelProviderUnattributed")
+                            : provider.label;
+                    return (
+                      <article
+                        className={`local-attribution-row provider-${provider.kind}`}
+                        key={provider.id}
                       >
-                        {compactNumber.format(provider.tokens.totalTokens)}
-                      </b>
-                      <small>
-                        {t("usageShare", { percent: Math.round(share) })}
-                      </small>
-                    </div>
-                    <span
-                      className="local-attribution-track"
-                      aria-hidden="true"
-                    >
-                      <i style={{ width: `${Math.min(100, share)}%` }} />
-                    </span>
-                  </article>
-                );
-              })}
-            </div>
-          ) : (
-            <div className="quota-empty standalone">{t("noLocalUsage")}</div>
-          )}
-          <small className="model-provider-note">
-            {t("modelProviderHint")}
-          </small>
+                        <div>
+                          <strong>{label}</strong>
+                          {!privateMode && provider.host && (
+                            <small className="model-provider-host">
+                              {provider.host}
+                            </small>
+                          )}
+                        </div>
+                        <div className="local-attribution-value">
+                          <b
+                            title={`${fullNumber.format(provider.tokens.totalTokens)} tokens`}
+                          >
+                            {compactNumber.format(provider.tokens.totalTokens)}
+                          </b>
+                          <small>
+                            {t("usageShare", { percent: Math.round(share) })}
+                          </small>
+                        </div>
+                        <span
+                          className="local-attribution-track"
+                          aria-hidden="true"
+                        >
+                          <i style={{ width: `${Math.min(100, share)}%` }} />
+                        </span>
+                      </article>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="quota-empty standalone">
+                  {t("noLocalUsage")}
+                </div>
+              )}
+              <small className="model-provider-note">
+                {t("modelProviderHint")}
+              </small>
+            </section>
 
-          <div className="local-attribution-heading">
-            <div>
-              <strong>{t("accountAttribution")}</strong>
-              <span>{t("accountAttributionHint")}</span>
-            </div>
-            {usage.unassigned.totalTokens > 0 && (
-              <small
-                title={`${fullNumber.format(usage.unassigned.totalTokens)} tokens`}
-              >
-                {t("unassignedHistory", {
-                  tokens: compactNumber.format(usage.unassigned.totalTokens),
-                })}
-              </small>
-            )}
-          </div>
-          {usage.byAccount.length ? (
-            <div className="local-attribution-list">
-              {usage.byAccount.map((account) => {
-                const share =
-                  usage.thirtyDays.totalTokens > 0
-                    ? (account.tokens.totalTokens /
-                        usage.thirtyDays.totalTokens) *
-                      100
-                    : 0;
-                return (
-                  <article
-                    className="local-attribution-row"
-                    key={account.accountId}
+            <section className="usage-attribution-card">
+              <div className="usage-card-title">
+                <div>
+                  <strong>{t("accountAttribution")}</strong>
+                  <span>{t("accountAttributionHint")}</span>
+                </div>
+                {usage.unassigned.totalTokens > 0 && (
+                  <small
+                    title={`${fullNumber.format(usage.unassigned.totalTokens)} tokens`}
                   >
-                    <div>
-                      <strong>
-                        {privateMode
-                          ? redactEmails(account.label, t("emailHidden"))
-                          : account.label}
-                      </strong>
-                      <span>{t("localUsage30Days")}</span>
-                    </div>
-                    <div className="local-attribution-value">
-                      <b
-                        title={`${fullNumber.format(account.tokens.totalTokens)} tokens`}
+                    {t("unassignedHistory", {
+                      tokens: compactNumber.format(
+                        usage.unassigned.totalTokens,
+                      ),
+                    })}
+                  </small>
+                )}
+              </div>
+              {usage.byAccount.length ? (
+                <div className="local-attribution-list">
+                  {usage.byAccount.map((account) => {
+                    const share =
+                      usage.thirtyDays.totalTokens > 0
+                        ? (account.tokens.totalTokens /
+                            usage.thirtyDays.totalTokens) *
+                          100
+                        : 0;
+                    return (
+                      <article
+                        className="local-attribution-row"
+                        key={account.accountId}
                       >
-                        {compactNumber.format(account.tokens.totalTokens)}
-                      </b>
-                      <small>
-                        {t("usageShare", { percent: Math.round(share) })}
-                      </small>
-                    </div>
-                    <span
-                      className="local-attribution-track"
-                      aria-hidden="true"
-                    >
-                      <i style={{ width: `${Math.min(100, share)}%` }} />
-                    </span>
-                  </article>
-                );
-              })}
-            </div>
-          ) : (
-            <div className="quota-empty standalone">{t("noLocalUsage")}</div>
-          )}
+                        <div>
+                          <strong>
+                            {privateMode
+                              ? redactEmails(account.label, t("emailHidden"))
+                              : account.label}
+                          </strong>
+                        </div>
+                        <div className="local-attribution-value">
+                          <b
+                            title={`${fullNumber.format(account.tokens.totalTokens)} tokens`}
+                          >
+                            {compactNumber.format(account.tokens.totalTokens)}
+                          </b>
+                          <small>
+                            {t("usageShare", { percent: Math.round(share) })}
+                          </small>
+                        </div>
+                        <span
+                          className="local-attribution-track"
+                          aria-hidden="true"
+                        >
+                          <i style={{ width: `${Math.min(100, share)}%` }} />
+                        </span>
+                      </article>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="quota-empty standalone">
+                  {t("noLocalUsage")}
+                </div>
+              )}
+            </section>
+          </div>
 
           <p className="usage-privacy-note">{t("usagePrivacy")}</p>
         </div>

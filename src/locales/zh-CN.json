@@ -1109,5 +1109,10 @@
   "configTomlPreviewHint": "仅展示本页面管理的白名单配置项；其余自定义字段保持原样。",
   "configTomlCopy": "复制片段",
   "configTomlCopied": "已复制",
-  "configActiveOverrides": "已自定义 {count} 项"
+  "configActiveOverrides": "已自定义 {count} 项",
+  "usageDailyAvg": "日均 {tokens}",
+  "usageCacheHitRate": "缓存命中 {percent}%",
+  "usageReasoningShare": "推理占 {percent}%",
+  "usagePeakDay": "峰值 {tokens}",
+  "usageInputOutputLegend": "输入 {input} · 输出 {output}"
 }
