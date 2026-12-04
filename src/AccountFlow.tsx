@@ -1,5 +1,5 @@
 import {
-  ChevronDown,
+  ArrowRight,
   ChevronsDownUp,
   ChevronsUpDown,
   ShieldCheck,
@@ -9,15 +9,18 @@ import { AppStatus } from "./api";
 import { Translate } from "./i18n";
 import { SceneCat } from "./SceneCat";
 
-const FLOW_EXPANDED_STORAGE_KEY = "codex-auth-switch-account-flow-expanded";
+const FLOW_EXPANDED_STORAGE_KEY = "codex-auth-switch-account-flow-expanded-v2";
 let sessionFlowExpanded: boolean | undefined;
 
-function readFlowExpanded() {
+function readFlowExpanded(defaultExpanded: boolean) {
   if (sessionFlowExpanded !== undefined) return sessionFlowExpanded;
   try {
-    return window.localStorage.getItem(FLOW_EXPANDED_STORAGE_KEY) !== "false";
+    const stored = window.localStorage.getItem(FLOW_EXPANDED_STORAGE_KEY);
+    if (stored === "true") return true;
+    if (stored === "false") return false;
+    return defaultExpanded;
   } catch {
-    return true;
+    return defaultExpanded;
   }
 }
 
@@ -33,6 +36,7 @@ function saveFlowExpanded(expanded: boolean) {
 
 type AccountFlowProps = {
   activeLabel: string | null;
+  defaultExpanded?: boolean;
   status: AppStatus | null;
   t: Translate;
 };
@@ -108,58 +112,15 @@ function FlowConnector({ label }: { label: string }) {
   );
 }
 
-function AccountSwitchScene({
+export function AccountFlow({
   activeLabel,
+  defaultExpanded = false,
+  status,
   t,
-}: {
-  activeLabel: string | null;
-  t: Translate;
-}) {
-  return (
-    <div
-      className="account-switch-scene"
-      role="img"
-      aria-label={t("switchSceneAria")}
-    >
-      <div className="account-switch-stage" aria-hidden="true">
-        <div className="account-switch-source">
-          <span className="account-switch-scene-icon">
-            <FlowIcon kind="account" />
-          </span>
-          <strong>{t("switchSceneSaved")}</strong>
-          <small>{activeLabel ?? t("flowSavedAccounts")}</small>
-        </div>
-
-        <div className="account-switch-route" />
-
-        <span className="account-switch-hub">
-          <FlowIcon kind="switch" />
-          <small>{t("switchSceneSwitching")}</small>
-        </span>
-
-        <div className="account-switch-target">
-          <span className="scene-check">✓</span>
-          <strong>Codex</strong>
-          <small>{t("switchSceneComplete")}</small>
-        </div>
-
-        <div className="account-switch-runner">
-          <span className="account-switch-file">auth.json</span>
-          <SceneCat className="account-switch-cat" />
-        </div>
-      </div>
-
-      <div className="account-switch-scene-steps" aria-hidden="true">
-        <span>{t("switchSceneStepSelect")}</span>
-        <span>{t("switchSceneStepReplace")}</span>
-        <span>{t("switchSceneStepReady")}</span>
-      </div>
-    </div>
+}: AccountFlowProps) {
+  const [expanded, setExpanded] = useState(() =>
+    readFlowExpanded(defaultExpanded),
   );
-}
-
-export function AccountFlow({ activeLabel, status, t }: AccountFlowProps) {
-  const [expanded, setExpanded] = useState(readFlowExpanded);
   const toggleLabel = t(expanded ? "flowCollapse" : "flowExpand");
   const toggleExpanded = () => {
     const next = !expanded;
@@ -168,30 +129,22 @@ export function AccountFlow({ activeLabel, status, t }: AccountFlowProps) {
   };
   const steps = [
     {
-      detail: t("flowSavedDetail", { count: status?.accounts.length ?? 0 }),
-      icon: "account" as const,
-      label: t("flowSavedAccounts"),
+      index: "1",
+      title: t("flowSavedAccounts"),
+      detail:
+        activeLabel ??
+        t("flowSavedDetail", { count: status?.accounts.length ?? 0 }),
     },
     {
-      detail: t("flowSwitchDetail"),
-      icon: "switch" as const,
-      label: "Codex Auth Switch",
+      index: "2",
+      title: t("flowAtomicReplace"),
+      code: "auth.json",
     },
     {
-      detail: t("flowAuthFileDetail"),
-      icon: "file" as const,
-      label: "auth.json",
+      index: "3",
+      title: "Codex",
+      detail: t("flowNextRequest"),
     },
-    {
-      detail: activeLabel ?? t("flowCodexDetail"),
-      icon: "codex" as const,
-      label: "Codex",
-    },
-  ];
-  const connectors = [
-    t("flowCaptureTokens"),
-    t("flowAtomicReplace"),
-    t("flowNextRequest"),
   ];
 
   return (
@@ -218,9 +171,9 @@ export function AccountFlow({ activeLabel, status, t }: AccountFlowProps) {
             onClick={toggleExpanded}
           >
             {expanded ? (
-              <ChevronsDownUp size={20} aria-hidden="true" />
+              <ChevronsDownUp size={18} aria-hidden="true" />
             ) : (
-              <ChevronsUpDown size={20} aria-hidden="true" />
+              <ChevronsUpDown size={18} aria-hidden="true" />
             )}
           </button>
         </div>
@@ -233,32 +186,33 @@ export function AccountFlow({ activeLabel, status, t }: AccountFlowProps) {
       >
         {expanded && (
           <>
-            <AccountSwitchScene activeLabel={activeLabel} t={t} />
-
-            <details className="account-flow-details">
-              <summary>
-                {t("flowDetails")}
-                <ChevronDown size={14} aria-hidden="true" />
-              </summary>
-              <div className="account-flow" role="list">
-                {steps.map((step, index) => (
-                  <div className="account-flow-fragment" key={step.label}>
-                    <div className="flow-step" role="listitem">
-                      <div className={`flow-icon ${step.icon}`}>
-                        <FlowIcon kind={step.icon} />
-                      </div>
-                      <strong>{step.label}</strong>
-                      <span>{step.detail}</span>
+            <ol className="account-flow-simple">
+              {steps.map((step, i) => (
+                <li className="account-flow-simple-item" key={step.index}>
+                  <div className="account-flow-simple-step">
+                    <span className="account-flow-step-num" aria-hidden="true">
+                      {step.index}
+                    </span>
+                    <div className="account-flow-step-text">
+                      <strong>{step.title}</strong>
+                      {step.code ? (
+                        <code>{step.code}</code>
+                      ) : (
+                        <span>{step.detail}</span>
+                      )}
                     </div>
-                    {index < connectors.length && (
-                      <FlowConnector label={connectors[index]} />
-                    )}
                   </div>
-                ))}
-              </div>
-
-              <p className="account-flow-note">{t("flowPrivacyNote")}</p>
-            </details>
+                  {i < steps.length - 1 && (
+                    <ArrowRight
+                      size={15}
+                      className="account-flow-simple-arrow"
+                      aria-hidden="true"
+                    />
+                  )}
+                </li>
+              ))}
+            </ol>
+            <p className="account-flow-note">{t("flowPrivacyNote")}</p>
           </>
         )}
       </div>
