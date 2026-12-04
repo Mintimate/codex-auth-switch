@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { SlidersHorizontal } from "lucide-react";
-import { Select } from "./Select";
 import {
   defaultMonitorSettings,
   monitorSettingLimits,
@@ -49,12 +48,14 @@ export function MonitorReadControls({
   open,
   onOpenChange,
   onChange,
+  updatedLabel,
   t,
 }: {
   settings: MonitorSettings;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onChange: (settings: MonitorSettings) => void;
+  updatedLabel?: string | null;
   t: Translate;
 }) {
   const ranges = [1, 6, 24, 72, 168, 720];
@@ -62,33 +63,40 @@ export function MonitorReadControls({
   return (
     <>
       <div className="monitor-read-controls">
-        <label>
-          <span>{t("monitorTimeRange")}</span>
-          <Select
-            value={settings.windowHours}
-            onChange={(event) =>
-              onChange({ ...settings, windowHours: Number(event.target.value) })
-            }
-          >
-            {ranges
-              .sort((a, b) => a - b)
-              .map((hours) => (
-                <option key={hours} value={hours}>
-                  {monitorRangeName(hours, t)}
-                </option>
-              ))}
-          </Select>
-        </label>
-        <button
-          className="button secondary compact"
-          type="button"
-          onClick={() => onOpenChange(!open)}
-          aria-expanded={open}
-          aria-controls="monitor-read-settings"
+        <div
+          className="monitor-range-pills"
+          role="group"
+          aria-label={t("monitorTimeRange")}
         >
-          <SlidersHorizontal size={16} aria-hidden="true" />
-          {t("monitorReadSettings")}
-        </button>
+          {ranges
+            .sort((a, b) => a - b)
+            .map((hours) => (
+              <button
+                key={hours}
+                type="button"
+                className="monitor-range-pill"
+                aria-pressed={settings.windowHours === hours}
+                onClick={() => onChange({ ...settings, windowHours: hours })}
+              >
+                {monitorRangeName(hours, t)}
+              </button>
+            ))}
+        </div>
+        <div className="monitor-read-actions">
+          {updatedLabel && (
+            <span className="monitor-updated-inline">{updatedLabel}</span>
+          )}
+          <button
+            className={`button secondary compact monitor-settings-toggle${open ? " active" : ""}`}
+            type="button"
+            onClick={() => onOpenChange(!open)}
+            aria-expanded={open}
+            aria-controls="monitor-read-settings"
+          >
+            <SlidersHorizontal size={15} aria-hidden="true" />
+            {t("monitorReadSettings")}
+          </button>
+        </div>
       </div>
       {open && (
         <ReadSettingsForm

@@ -43,7 +43,6 @@ import { Select } from "./Select";
 import {
   MonitorCoverageNotice,
   MonitorReadControls,
-  monitorRangeName,
 } from "./MonitorReadControls";
 import "./CallMonitorPanel.css";
 
@@ -298,9 +297,9 @@ export function CallMonitorView({
   const graphKinds = toolKinds.filter((kind) =>
     graphCalls.some((call) => call.kind === kind),
   );
-  const graphHeight = Math.max(turns.length, graphKinds.length, 3) * 64 + 16;
+  const graphHeight = Math.max(turns.length, graphKinds.length, 3) * 56 + 12;
   const nodeY = (index: number, count: number) =>
-    (graphHeight - count * 64) / 2 + index * 64 + 8;
+    (graphHeight - count * 56) / 2 + index * 56 + 6;
   const related = graphSession
     ? sessions.filter((session) => session.parentId === graphSession.id)
     : [];
@@ -391,6 +390,11 @@ export function CallMonitorView({
         open={settingsOpen}
         onOpenChange={setSettingsOpen}
         onChange={onSettingsChange}
+        updatedLabel={
+          snapshot
+            ? t("monitorUpdated", { time: time(snapshot.generatedAtMs) })
+            : null
+        }
         t={t}
       />
       {saveError && (
@@ -427,55 +431,51 @@ export function CallMonitorView({
         </div>
       ) : (
         <>
-          <div className="monitor-range">
-            <span>
-              {t("monitorWindow", {
-                range: monitorRangeName(snapshot.settings.windowHours, t),
-              })}
-            </span>
-            <span>
-              {t("monitorUpdated", { time: time(snapshot.generatedAtMs) })}
-            </span>
-          </div>
           {(snapshot.filesScanned > 0 || snapshot.unreadableFiles === 0) && (
             <div className="monitor-metrics">
-              <article className="monitor-metric is-primary">
+              <article
+                className="monitor-metric is-primary"
+                title={t("monitorTotalHint")}
+              >
                 <span>
-                  <Workflow size={17} aria-hidden="true" />
+                  <Workflow size={15} aria-hidden="true" />
                   {t("monitorTotal")}
                 </span>
                 <strong>{number(summary.total)}</strong>
-                <small>{t("monitorTotalHint")}</small>
               </article>
-              <article className="monitor-metric">
+              <article
+                className="monitor-metric"
+                title={t("monitorFailureHint")}
+              >
                 <span>
-                  <Activity size={17} aria-hidden="true" />
+                  <Activity size={15} aria-hidden="true" />
                   {t("monitorFailures")}
                 </span>
                 <strong className={summary.failed ? "has-failures" : ""}>
                   {number(summary.failed)}
                 </strong>
-                <small>{t("monitorFailureHint")}</small>
               </article>
-              <article className="monitor-metric">
+              <article
+                className="monitor-metric"
+                title={t("monitorDurationHint", { count: summary.timed })}
+              >
                 <span>
-                  <Clock3 size={17} aria-hidden="true" />
+                  <Clock3 size={15} aria-hidden="true" />
                   {t("monitorDuration")}
                 </span>
                 <strong>
                   {formatCallDuration(summary.durationMs, locale)}
                 </strong>
-                <small>
-                  {t("monitorDurationHint", { count: summary.timed })}
-                </small>
               </article>
-              <article className="monitor-metric">
+              <article
+                className="monitor-metric"
+                title={t("monitorSessionsHint")}
+              >
                 <span>
-                  <Layers3 size={17} aria-hidden="true" />
+                  <Layers3 size={15} aria-hidden="true" />
                   {t("monitorSessions")}
                 </span>
                 <strong>{number(summary.sessions)}</strong>
-                <small>{t("monitorSessionsHint")}</small>
               </article>
             </div>
           )}
