@@ -318,7 +318,7 @@ type UsageOverview = {
 };
 
 export type AppUpdateStatus =
-  "unsupported" | "upToDate" | "available" | "error";
+  "unsupported" | "upToDate" | "available" | "restartRequired" | "error";
 
 export type AppUpdateSource = "github" | "cnb";
 

@@ -246,6 +246,7 @@
   "appUpdateUnsupported": "In-app updates are unavailable in development builds",
   "appUpdateCheckFailed": "Failed to check for updates",
   "appUpdateInstallFailed": "Failed to download or install the update",
+  "appUpdateManualRestart": "Update installed. Quit and reopen Codex Auth Switch.",
   "appUpdateGitHubFallbackHint": "If GitHub is downloading slowly, switch to CNB and try again.",
   "installUpdate": "Install update",
   "appUpdateInstalling": "Installing…",

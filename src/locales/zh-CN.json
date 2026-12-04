@@ -246,6 +246,7 @@
   "appUpdateUnsupported": "开发构建不支持应用内更新",
   "appUpdateCheckFailed": "检查更新失败",
   "appUpdateInstallFailed": "下载或安装更新失败",
+  "appUpdateManualRestart": "更新已安装。请退出并重新打开 Codex Auth Switch。",
   "appUpdateGitHubFallbackHint": "如果 GitHub 下载较慢，可以切换到 CNB 后重试。",
   "installUpdate": "安装更新",
   "appUpdateInstalling": "安装中…",

@@ -411,7 +411,12 @@ export function SettingsPanel({
     setUpdateTotal(null);
     updateTotalRef.current = null;
     try {
-      await installAppUpdate();
+      if (!(await installAppUpdate())) {
+        setAppUpdate((current) =>
+          current ? { ...current, status: "restartRequired" } : current,
+        );
+        setInstallingUpdate(false);
+      }
     } catch (error) {
       setUpdateError({
         phase: "install",
@@ -425,6 +430,7 @@ export function SettingsPanel({
     updateTotal && updateTotal > 0
       ? Math.min(100, Math.round((updateDownloaded / updateTotal) * 100))
       : null;
+  const manualUpdateRestart = appUpdate?.status === "restartRequired";
   const updateStatus = isPublicDemo
     ? t("demoDesktopOnly")
     : updateError?.phase === "install"
@@ -440,6 +446,8 @@ export function SettingsPanel({
               : appUpdate?.status === "error"
                 ? t("appUpdateCheckFailed")
                 : t("appUpdateCheckingHint");
+  const updateControlsDisabled =
+    isPublicDemo || checkingUpdate || installingUpdate || manualUpdateRestart;
   const diagnosticsStatus = diagnostics
     ? diagnostics.health === "healthy"
       ? t("diagnosticsHealthy")
@@ -805,7 +813,7 @@ export function SettingsPanel({
           </div>
 
           <UpdateSourcePicker
-            disabled={isPublicDemo || checkingUpdate || installingUpdate}
+            disabled={updateControlsDisabled}
             value={updateSource}
             onChange={(source) => {
               setAppUpdate(null);
@@ -823,7 +831,7 @@ export function SettingsPanel({
             <button
               type="button"
               className="button secondary compact"
-              disabled={isPublicDemo || checkingUpdate || installingUpdate}
+              disabled={updateControlsDisabled}
               onClick={() => void runUpdateCheck()}
             >
               {checkingUpdate ? t("checkingUpdate") : t("checkForUpdates")}
@@ -835,7 +843,11 @@ export function SettingsPanel({
             aria-live="polite"
           >
             <div>
-              <strong>{updateStatus}</strong>
+              <strong>
+                {manualUpdateRestart
+                  ? t("appUpdateManualRestart")
+                  : updateStatus}
+              </strong>
               {(updateError || appUpdate?.reason) && (
                 <span>{updateError?.message ?? appUpdate?.reason}</span>
               )}
@@ -857,7 +869,7 @@ export function SettingsPanel({
               <button
                 type="button"
                 className="button primary compact"
-                disabled={isPublicDemo || installingUpdate}
+                disabled={updateControlsDisabled}
                 onClick={() => void installUpdate()}
               >
                 {installingUpdate
