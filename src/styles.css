@@ -784,9 +784,9 @@ button:disabled {
   display: grid;
   grid-template-columns: minmax(180px, 1fr) auto;
   align-items: center;
-  gap: 12px 20px;
+  gap: 10px 20px;
   overflow: hidden;
-  padding: 20px 24px;
+  padding: 16px 20px;
 }
 
 .hero-card::after {
@@ -826,11 +826,72 @@ button:disabled {
 }
 
 .hero-card h2 {
-  margin-top: 5px;
+  margin-top: 0;
   font-size: var(--text-title);
   font-weight: var(--weight-semibold);
-  letter-spacing: -0.035em;
+  letter-spacing: -0.025em;
+  line-height: var(--leading-tight);
   overflow-wrap: anywhere;
+}
+
+.hero-identity-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  margin-top: 4px;
+}
+
+.hero-quota-pills {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.hero-quota-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--leading-normal);
+}
+
+.hero-quota-pill strong {
+  color: var(--foreground);
+  font-weight: var(--weight-semibold);
+}
+
+.hero-quota-pill.is-healthy strong {
+  color: var(--success-text);
+}
+
+.hero-quota-pill.is-warn strong {
+  color: var(--accent-deep);
+}
+
+.hero-quota-pill.is-tight strong {
+  color: var(--danger);
+}
+
+.account-plan-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-medium);
+  line-height: var(--leading-tight);
+  flex-shrink: 0;
 }
 
 .hero-card .eyebrow {
@@ -963,16 +1024,38 @@ button:disabled {
 
 .account-flow-section,
 .accounts-section {
-  padding: 20px 24px;
+  padding: 18px 20px;
 }
 
 .accounts-section-heading {
   display: flex;
-  min-height: 40px;
+  min-height: 36px;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  margin-bottom: 14px;
+  gap: 14px;
+  margin-bottom: 12px;
+}
+
+.accounts-heading-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.accounts-count-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
+  font-variant-numeric: tabular-nums;
 }
 
 .account-flow-heading {
@@ -1205,17 +1288,118 @@ button:disabled {
   animation: switch-scene-file-swap 8.4s ease-in-out infinite;
 }
 
+.account-flow-simple {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.account-flow-simple-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.account-flow-simple-step {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  background: var(--surface);
+}
+
+.account-flow-step-num {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-deep);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
+  font-variant-numeric: tabular-nums;
+}
+
+.account-flow-step-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.account-flow-step-text strong,
+.account-flow-step-text span,
+.account-flow-step-text code {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.account-flow-step-text strong {
+  color: var(--foreground);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
+}
+
+.account-flow-step-text span {
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+
+.account-flow-step-text code {
+  width: fit-content;
+  max-width: 100%;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--card-solid);
+  border: 1px solid var(--border);
+  color: var(--accent-deep);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: var(--text-caption);
+}
+
+.account-flow-simple-arrow {
+  flex-shrink: 0;
+  color: var(--muted-soft);
+}
+
+.account-flow-content > .account-flow-note {
+  margin-top: 10px;
+  color: var(--muted);
+  font-size: var(--text-caption);
+  line-height: var(--leading-normal);
+}
+
+@container accounts-page (max-width: 720px) {
+  .account-flow-simple {
+    grid-template-columns: 1fr;
+  }
+  .account-flow-simple-arrow {
+    display: none;
+  }
+}
+
 .account-switch-scene-steps {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 7px;
-  margin-top: 7px;
+  gap: 8px;
+  margin-top: 8px;
 }
 
 .account-switch-scene-steps span {
-  border-radius: 7px;
+  border-radius: 8px;
   background: var(--hint);
-  padding: 5px 7px;
+  padding: 5px 8px;
   color: var(--muted);
   font-size: var(--text-caption);
   font-weight: var(--weight-medium);
@@ -1224,15 +1408,15 @@ button:disabled {
 }
 
 .account-switch-scene-steps span:nth-child(1) {
-  animation: switch-scene-step-select 8.4s ease-in-out infinite;
+  animation: switch-scene-step-select 6.6s ease-in-out infinite;
 }
 
 .account-switch-scene-steps span:nth-child(2) {
-  animation: switch-scene-step-replace 8.4s ease-in-out infinite;
+  animation: switch-scene-step-replace 6.6s ease-in-out infinite;
 }
 
 .account-switch-scene-steps span:nth-child(3) {
-  animation: switch-scene-step-ready 8.4s ease-in-out infinite;
+  animation: switch-scene-step-ready 6.6s ease-in-out infinite;
 }
 
 .account-flow-details {
@@ -4369,7 +4553,8 @@ button:disabled {
 
 .account-list {
   display: grid;
-  gap: 10px;
+  grid-template-columns: repeat(auto-fill, minmax(380px, 1fr));
+  gap: 12px;
   align-items: start;
 }
 
@@ -4441,15 +4626,22 @@ button:disabled {
 
 .account-card {
   display: grid;
-  grid-template-columns: 36px minmax(0, 1fr) minmax(100px, 118px);
+  grid-template-columns: 36px minmax(0, 1fr) minmax(154px, 210px);
   /* 为两行额度预留空间，单窗口或尚未查询时也保持各区域对齐。 */
-  grid-template-rows: minmax(5.25rem, auto) auto;
-  align-items: center;
-  gap: 12px;
+  grid-template-rows: minmax(5.2rem, auto) auto;
+  align-items: start;
+  gap: 12px 14px;
   border: 1px solid var(--border);
-  border-radius: 17px;
+  border-radius: 14px;
   background: var(--surface);
   padding: 15px 16px;
+  transition:
+    border-color 140ms ease,
+    background 140ms ease;
+}
+
+.account-card:hover {
+  border-color: var(--border-strong);
 }
 
 .account-card.active {
@@ -4460,12 +4652,12 @@ button:disabled {
 .avatar {
   display: grid;
   place-items: center;
-  width: 36px;
-  height: 36px;
-  border-radius: 12px;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
   background: var(--accent-soft);
   color: var(--accent-deep);
-  font-size: var(--text-heading);
+  font-size: var(--text-body);
   font-weight: var(--weight-bold);
 }
 
@@ -4489,6 +4681,47 @@ button:disabled {
   overflow-wrap: anywhere;
 }
 
+.account-meta-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 8px;
+  margin-top: 8px;
+}
+
+.account-meta-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--card-solid);
+  color: var(--muted);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--leading-tight);
+}
+
+.account-meta-time {
+  color: var(--muted-soft);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.account-quota-window-meta {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.account-quota-reset-hint {
+  color: var(--muted-soft);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+}
+
 .account-id {
   display: inline-block;
   margin-top: 5px;
@@ -4510,17 +4743,34 @@ button:disabled {
   display: flex;
   grid-column: 1 / -1;
   /* 当前账号没有切换按钮，操作栏仍保留相同高度。 */
-  min-height: calc(var(--text-body) * var(--leading-normal) + 26px);
+  min-height: calc(var(--text-body) * var(--leading-normal) + 18px);
   align-items: center;
   flex-wrap: wrap;
   justify-content: flex-end;
-  gap: 5px;
+  gap: 4px;
   border-top: 1px solid var(--border);
-  padding-top: 9px;
+  padding-top: 8px;
 }
 
-.account-actions .switch-account-button {
+.account-actions .switch-account-button,
+.account-active-indicator {
   margin-right: auto;
+}
+
+.account-active-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--success-text);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-medium);
+}
+
+.account-active-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--online);
 }
 
 .account-quota-summary {
@@ -4573,8 +4823,8 @@ button:disabled {
 }
 
 .account-quota-track {
-  height: 3px;
-  border-radius: 3px;
+  height: 4px;
+  border-radius: 999px;
   background: var(--border);
   overflow: hidden;
 }
@@ -4584,6 +4834,22 @@ button:disabled {
   height: 100%;
   border-radius: inherit;
   background: var(--accent);
+}
+
+.account-quota-window.is-healthy .account-quota-track > span {
+  background: var(--online);
+}
+
+.account-quota-window.is-warn .account-quota-track > span {
+  background: var(--accent);
+}
+
+.account-quota-window.is-tight .account-quota-track > span {
+  background: var(--danger);
+}
+
+.account-quota-window.is-tight .account-quota-values strong {
+  color: var(--danger);
 }
 
 .account-quota-cache-note,
