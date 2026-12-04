@@ -51,9 +51,13 @@ const MAX_CONCURRENT_QUOTA_QUERIES: usize = 2;
 const ONE_MILLION_CONTEXT_WINDOW: i64 = 1_000_000;
 const ONE_MILLION_AUTO_COMPACT_LIMIT: i64 = 900_000;
 const CREDENTIAL_STORAGE_VALUES: &[&str] = &["file", "keyring", "auto"];
+const APPROVAL_POLICY_VALUES: &[&str] = &["on-request", "never", "granular"];
+const SANDBOX_MODE_VALUES: &[&str] = &["read-only", "workspace-write", "danger-full-access"];
+const SERVICE_TIER_VALUES: &[&str] = &["fast", "flex"];
 const REASONING_EFFORT_VALUES: &[&str] = &["minimal", "low", "medium", "high", "xhigh"];
 const REASONING_SUMMARY_VALUES: &[&str] = &["auto", "concise", "detailed", "none"];
 const MODEL_VERBOSITY_VALUES: &[&str] = &["low", "medium", "high"];
+const PERSONALITY_VALUES: &[&str] = &["none", "pragmatic", "friendly"];
 const WEB_SEARCH_VALUES: &[&str] = &["disabled", "cached", "indexed", "live"];
 
 // 登录服务与额度查询使用不同超时：令牌交换允许更长等待，但不能无限占用操作锁。
@@ -84,9 +88,13 @@ pub enum CodexContextMode {
 #[serde(rename_all = "camelCase")]
 pub enum CodexConfigKey {
     CredentialStorage,
+    ApprovalPolicy,
+    SandboxMode,
+    ServiceTier,
     ReasoningEffort,
     ReasoningSummary,
     ModelVerbosity,
+    Personality,
     WebSearch,
 }
 
@@ -94,9 +102,13 @@ impl CodexConfigKey {
     fn definition(self) -> (&'static str, &'static [&'static str]) {
         match self {
             Self::CredentialStorage => ("cli_auth_credentials_store", CREDENTIAL_STORAGE_VALUES),
+            Self::ApprovalPolicy => ("approval_policy", APPROVAL_POLICY_VALUES),
+            Self::SandboxMode => ("sandbox_mode", SANDBOX_MODE_VALUES),
+            Self::ServiceTier => ("service_tier", SERVICE_TIER_VALUES),
             Self::ReasoningEffort => ("model_reasoning_effort", REASONING_EFFORT_VALUES),
             Self::ReasoningSummary => ("model_reasoning_summary", REASONING_SUMMARY_VALUES),
             Self::ModelVerbosity => ("model_verbosity", MODEL_VERBOSITY_VALUES),
+            Self::Personality => ("personality", PERSONALITY_VALUES),
             Self::WebSearch => ("web_search", WEB_SEARCH_VALUES),
         }
     }
@@ -120,10 +132,14 @@ pub struct CodexChoiceConfig {
 #[serde(rename_all = "camelCase")]
 pub struct CodexManagedConfig {
     credential_storage: CodexChoiceConfig,
+    approval_policy: CodexChoiceConfig,
+    sandbox_mode: CodexChoiceConfig,
     context: CodexContextConfig,
+    service_tier: CodexChoiceConfig,
     reasoning_effort: CodexChoiceConfig,
     reasoning_summary: CodexChoiceConfig,
     model_verbosity: CodexChoiceConfig,
+    personality: CodexChoiceConfig,
     web_search: CodexChoiceConfig,
 }
 
@@ -1628,10 +1644,14 @@ fn choice_config_state(document: &DocumentMut, config_key: CodexConfigKey) -> Co
 fn managed_config_from_document(document: &DocumentMut) -> CodexManagedConfig {
     CodexManagedConfig {
         credential_storage: choice_config_state(document, CodexConfigKey::CredentialStorage),
+        approval_policy: choice_config_state(document, CodexConfigKey::ApprovalPolicy),
+        sandbox_mode: choice_config_state(document, CodexConfigKey::SandboxMode),
         context: context_config_from_document(document),
+        service_tier: choice_config_state(document, CodexConfigKey::ServiceTier),
         reasoning_effort: choice_config_state(document, CodexConfigKey::ReasoningEffort),
         reasoning_summary: choice_config_state(document, CodexConfigKey::ReasoningSummary),
         model_verbosity: choice_config_state(document, CodexConfigKey::ModelVerbosity),
+        personality: choice_config_state(document, CodexConfigKey::Personality),
         web_search: choice_config_state(document, CodexConfigKey::WebSearch),
     }
 }
@@ -3969,14 +3989,18 @@ mod tests {
         let (_root, manager) = test_manager();
         write_config(
             &manager,
-            "cli_auth_credentials_store = \"file\"\nmodel_reasoning_effort = \"high\"\nmodel_reasoning_summary = \"unexpected-secret-like-value\"\nmodel_verbosity = \"low\"\nweb_search = \"cached\"\n",
+            "cli_auth_credentials_store = \"file\"\napproval_policy = \"on-request\"\nsandbox_mode = \"workspace-write\"\nservice_tier = \"fast\"\nmodel_reasoning_effort = \"high\"\nmodel_reasoning_summary = \"unexpected-secret-like-value\"\nmodel_verbosity = \"low\"\npersonality = \"pragmatic\"\nweb_search = \"cached\"\n",
         );
 
         let state = manager.codex_managed_config().unwrap();
         assert_eq!(state.credential_storage.value, "file");
+        assert_eq!(state.approval_policy.value, "on-request");
+        assert_eq!(state.sandbox_mode.value, "workspace-write");
+        assert_eq!(state.service_tier.value, "fast");
         assert_eq!(state.reasoning_effort.value, "high");
         assert_eq!(state.reasoning_summary.value, "custom");
         assert_eq!(state.model_verbosity.value, "low");
+        assert_eq!(state.personality.value, "pragmatic");
         assert_eq!(state.web_search.value, "cached");
         let serialized = serde_json::to_string(&state).unwrap();
         assert!(!serialized.contains("unexpected-secret-like-value"));
