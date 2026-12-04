@@ -1,6 +1,20 @@
 {
-  "updatedAt": 1789721429,
+  "updatedAt": 1796348351,
   "prices": [
+    {
+      "model": "gpt-6.2-astra",
+      "input": 8.0,
+      "cachedInput": 0.4,
+      "cacheWrite": 10.0,
+      "output": 40.0
+    },
+    {
+      "model": "gpt-6.2-sol",
+      "input": 2.0,
+      "cachedInput": 0.1,
+      "cacheWrite": 2.5,
+      "output": 10.0
+    },
     {
       "model": "gpt-6-astra",
       "input": 10.0,
@@ -9,11 +23,39 @@
       "output": 50.0
     },
     {
+      "model": "gpt-6.1-sol",
+      "input": 2.0,
+      "cachedInput": 0.1,
+      "cacheWrite": 2.5,
+      "output": 10.0
+    },
+    {
+      "model": "gpt-6.1-terra",
+      "input": 1.0,
+      "cachedInput": 0.05,
+      "cacheWrite": 1.25,
+      "output": 5.0
+    },
+    {
+      "model": "gpt-6-luna",
+      "input": 0.1,
+      "cachedInput": 0.01,
+      "cacheWrite": 0.125,
+      "output": 0.5
+    },
+    {
+      "model": "gpt-6-sol",
+      "input": 2.0,
+      "cachedInput": 0.2,
+      "cacheWrite": 2.5,
+      "output": 10.0
+    },
+    {
       "model": "gpt-5.6-sol",
-      "input": 4.0,
-      "cachedInput": 0.4,
-      "cacheWrite": 5.0,
-      "output": 20.0
+      "input": 5.0,
+      "cachedInput": 0.5,
+      "cacheWrite": 6.25,
+      "output": 30.0
     },
     {
       "model": "gpt-5.6-terra",
@@ -135,13 +177,6 @@
       "output": 1.6
     },
     {
-      "model": "gpt-4.1-nano",
-      "input": 0.1,
-      "cachedInput": 0.025,
-      "cacheWrite": null,
-      "output": 0.4
-    },
-    {
       "model": "gpt-4o",
       "input": 2.5,
       "cachedInput": 1.25,
@@ -149,32 +184,11 @@
       "output": 10.0
     },
     {
-      "model": "gpt-4o-2024-05-13",
-      "input": 5.0,
-      "cachedInput": null,
-      "cacheWrite": null,
-      "output": 15.0
-    },
-    {
       "model": "gpt-4o-mini",
       "input": 0.15,
       "cachedInput": 0.075,
       "cacheWrite": null,
       "output": 0.6
-    },
-    {
-      "model": "o1",
-      "input": 15.0,
-      "cachedInput": 7.5,
-      "cacheWrite": null,
-      "output": 60.0
-    },
-    {
-      "model": "o1-pro",
-      "input": 150.0,
-      "cachedInput": null,
-      "cacheWrite": null,
-      "output": 600.0
     },
     {
       "model": "o3-pro",
@@ -189,76 +203,6 @@
       "cachedInput": 0.5,
       "cacheWrite": null,
       "output": 8.0
-    },
-    {
-      "model": "o4-mini",
-      "input": 1.1,
-      "cachedInput": 0.275,
-      "cacheWrite": null,
-      "output": 4.4
-    },
-    {
-      "model": "o3-mini",
-      "input": 1.1,
-      "cachedInput": 0.55,
-      "cacheWrite": null,
-      "output": 4.4
-    },
-    {
-      "model": "gpt-4-turbo-2024-04-09",
-      "input": 10.0,
-      "cachedInput": null,
-      "cacheWrite": null,
-      "output": 30.0
-    },
-    {
-      "model": "gpt-4-0613",
-      "input": 30.0,
-      "cachedInput": null,
-      "cacheWrite": null,
-      "output": 60.0
-    },
-    {
-      "model": "gpt-3.5-turbo",
-      "input": 0.5,
-      "cachedInput": null,
-      "cacheWrite": null,
-      "output": 1.5
-    },
-    {
-      "model": "gpt-3.5-turbo-0125",
-      "input": 0.5,
-      "cachedInput": null,
-      "cacheWrite": null,
-      "output": 1.5
-    },
-    {
-      "model": "gpt-3.5-turbo-1106",
-      "input": 1.0,
-      "cachedInput": null,
-      "cacheWrite": null,
-      "output": 2.0
-    },
-    {
-      "model": "gpt-3.5-turbo-instruct",
-      "input": 1.5,
-      "cachedInput": null,
-      "cacheWrite": null,
-      "output": 2.0
-    },
-    {
-      "model": "davinci-002",
-      "input": 2.0,
-      "cachedInput": null,
-      "cacheWrite": null,
-      "output": 2.0
-    },
-    {
-      "model": "babbage-002",
-      "input": 0.4,
-      "cachedInput": null,
-      "cacheWrite": null,
-      "output": 0.4
     },
     {
       "model": "gpt-5.3-codex",

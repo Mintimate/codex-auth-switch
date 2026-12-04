@@ -96,79 +96,96 @@ fn dollars(cell: &str) -> Result<Option<f64>, ()> {
     valid_rate(rate).then_some(Some(rate)).ok_or(())
 }
 
-// 仅读取 Standard 文本表及 Standard 的 Codex 分类；排除 Batch/Flex/Fast 和多模态表。
+#[derive(Clone, Copy)]
+enum PriceTable {
+    LegacyText,
+    ContextText,
+    Text,
+    LegacyCodex,
+    Codex,
+}
+
+// 仅读取 Standard 文本表及 Standard 的 Codex 分类。
 fn parse_prices(markdown: &str) -> Result<Vec<ModelPrice>, ()> {
     let mut prices = BTreeMap::new();
-    let mut standard = false;
-    let mut primary_heading = false;
-    let mut table = 0;
+    let mut standard_label = false;
+    let mut heading = "";
+    let mut table = None;
     let mut primary_count = 0;
     for line in markdown.lines().map(str::trim) {
-        match line {
-            "Standard" => {
-                standard = true;
-                table = 0;
-            }
-            "Batch" | "Flex" | "Fast" | "Fast mode" | "Priority" => {
-                standard = false;
-                table = 0;
-            }
-            _ => {}
-        }
-        if line.starts_with("### ") {
-            primary_heading = line == "### Standard pricing data";
-            table = 0;
-        }
         if !line.starts_with('|') {
             if !line.is_empty() {
-                table = 0;
+                heading = if standard_label { line } else { "" };
+                standard_label = line == "Standard";
+                table = None;
             }
             continue;
         }
+        standard_label = false;
+        let primary = heading == "### Standard pricing data";
         let cells: Vec<_> = line.trim_matches('|').split('|').map(str::trim).collect();
-        if cells
-            == [
-                "Model",
-                "Short context input",
-                "Short context cached input",
-                "Short context cache writes",
-                "Short context output",
-                "Long context input",
-                "Long context cached input",
-                "Long context cache writes",
-                "Long context output",
-            ]
-        {
-            table = if standard && primary_heading { 1 } else { 0 };
-            continue;
-        }
-        if cells == ["Category", "Model", "Input", "Cached input", "Output"] {
-            table = if standard { 2 } else { 0 };
+        let header = match cells.as_slice() {
+            ["Model", "Short context input", "Short context cached input", "Short context cache writes", "Short context output", "Long context input", "Long context cached input", "Long context cache writes", "Long context output"]
+                if primary =>
+            {
+                Some(PriceTable::LegacyText)
+            }
+            ["Model", "Short context input", "Short context output", "Short context cached input", "Short context 30m write", "Short context 12h write", "Long context input", "Long context output", "Long context cached input", "Long context 30m write", "Long context 12h write"]
+                if primary =>
+            {
+                Some(PriceTable::ContextText)
+            }
+            ["Model", "Input", "Output", "Cached input"] if primary => Some(PriceTable::Text),
+            ["Category", "Model", "Input", "Cached input", "Output"]
+                if heading == "### Grouped Pricing Table data" =>
+            {
+                Some(PriceTable::LegacyCodex)
+            }
+            ["Category", "Model", "Input", "Output", "Cached input", "30m write", "12h write"]
+                if heading == "### Grouped Pricing Table data" =>
+            {
+                Some(PriceTable::Codex)
+            }
+            _ => None,
+        };
+        if header.is_some() {
+            table = header;
             continue;
         }
         if cells.first().is_some_and(|cell| cell.starts_with("---")) {
             continue;
         }
-        let price = match table {
-            1 if cells.len() == 9 => {
-                primary_count += 1;
-                ModelPrice {
-                    model: cells[0].split(" (").next().ok_or(())?.to_string(),
-                    input: dollars(cells[1])?.ok_or(())?,
-                    cached_input: dollars(cells[2])?,
-                    cache_write: dollars(cells[3])?,
-                    output: dollars(cells[4])?.ok_or(())?,
-                }
+        let (model, input, cached, write, output) = match (table, cells.as_slice()) {
+            (Some(PriceTable::LegacyText), [model, input, cached, write, output, _, _, _, _]) => {
+                (model, input, cached, *write, output)
             }
-            2 if cells.len() == 5 && cells[0] == "Codex" => ModelPrice {
-                model: cells[1].to_string(),
-                input: dollars(cells[2])?.ok_or(())?,
-                cached_input: dollars(cells[3])?,
-                cache_write: None,
-                output: dollars(cells[4])?.ok_or(())?,
-            },
-            1 => return Err(()),
+            (
+                Some(PriceTable::ContextText),
+                [model, input, output, cached, write, _, _, _, _, _, _],
+            ) => (model, input, cached, *write, output),
+            (Some(PriceTable::Text), [model, input, output, cached])
+            | (Some(PriceTable::LegacyCodex), ["Codex", model, input, cached, output]) => {
+                (model, input, cached, "-", output)
+            }
+            (Some(PriceTable::Codex), ["Codex", model, input, output, cached, write, _]) => {
+                (model, input, cached, *write, output)
+            }
+            (Some(PriceTable::LegacyCodex | PriceTable::Codex), ["Codex", ..]) => return Err(()),
+            _ if primary => return Err(()),
             _ => continue,
+        };
+        let model = if primary {
+            primary_count += 1;
+            model.split(" (").next().ok_or(())?
+        } else {
+            model
+        };
+        let price = ModelPrice {
+            model: model.to_string(),
+            input: dollars(input)?.ok_or(())?,
+            cached_input: dollars(cached)?,
+            cache_write: dollars(write)?,
+            output: dollars(output)?.ok_or(())?,
         };
         if !valid_price(&price) || prices.insert(price.model.clone(), price).is_some() {
             return Err(());
@@ -218,11 +235,15 @@ async fn fetch_snapshot() -> Result<PriceSnapshot, ()> {
 pub async fn get_prices(app_data: &Path, refresh: bool) -> Result<ModelPrices, String> {
     let _guard = PRICE_GATE.lock().await;
     let path = app_data.join(CACHE_FILE);
-    let cached = read_snapshot(&path);
-    let source = if cached.is_some() { "cache" } else { "bundled" };
-    let snapshot = cached
-        .or_else(|| decode_snapshot(include_bytes!("../../src/pricing-snapshot.json")))
-        .ok_or_else(|| "无法读取模型价格".to_string())?;
+    let bundled = decode_snapshot(include_bytes!("../../src/pricing-snapshot.json"));
+    let (snapshot, source) = match (read_snapshot(&path), bundled) {
+        (Some(cached), Some(bundled)) if cached.updated_at < bundled.updated_at => {
+            (bundled, "bundled")
+        }
+        (Some(cached), _) => (cached, "cache"),
+        (None, Some(bundled)) => (bundled, "bundled"),
+        (None, None) => return Err("无法读取模型价格".to_string()),
+    };
     let mut result = ModelPrices {
         snapshot,
         source_url: SOURCE_URL,
@@ -302,6 +323,31 @@ mod tests {
     }
 
     #[test]
+    fn parses_current_standard_short_context_and_flat_prices() {
+        let markdown = include_str!("../tests/fixtures/pricing-current.md");
+        let prices = parse_prices(markdown).unwrap();
+        let rates = |model| {
+            let price = prices.iter().find(|price| price.model == model).unwrap();
+            (
+                price.input,
+                price.cached_input,
+                price.cache_write,
+                price.output,
+            )
+        };
+        assert_eq!(rates("gpt-6.2-astra"), (8.0, Some(0.4), Some(10.0), 40.0));
+        assert_eq!(rates("gpt-6.2-sol"), (2.0, Some(0.1), Some(2.5), 10.0));
+        assert_eq!(rates("gpt-5.5"), (5.0, Some(0.5), None, 30.0));
+        assert_eq!(rates("gpt-5.4-mini"), (0.75, Some(0.075), None, 4.5));
+        assert_eq!(rates("gpt-5.2-pro"), (21.0, None, None, 168.0));
+        assert_eq!(rates("gpt-5.3-codex"), (1.75, Some(0.175), None, 14.0));
+        assert_eq!(prices.len(), 7);
+
+        assert!(parse_prices(&markdown.replace("Short context 30m write", "New column")).is_err());
+        assert!(parse_prices(&markdown.replace("$0.75 | $4.50", "$0.75 | bad")).is_err());
+    }
+
+    #[test]
     fn validates_bundled_and_cached_prices() {
         let bytes = include_bytes!("../../src/pricing-snapshot.json");
         assert!(decode_snapshot(bytes).unwrap().prices.len() > 5);
@@ -328,6 +374,39 @@ mod tests {
                 get_prices(root.path(), false).await.unwrap().source,
                 "bundled"
             );
+        });
+    }
+
+    #[test]
+    fn offline_load_prefers_newer_prices() {
+        tauri::async_runtime::block_on(async {
+            let root = tempfile::tempdir().unwrap();
+            let path = root.path().join(CACHE_FILE);
+            let bundled = get_prices(root.path(), false).await.unwrap().snapshot;
+            let new_models = ["gpt-6.2-astra", "gpt-6.2-sol"];
+            let mut cached = bundled.clone();
+            cached.updated_at -= 1;
+            cached
+                .prices
+                .retain(|price| !new_models.contains(&price.model.as_str()));
+            std::fs::write(&path, serde_json::to_vec(&cached).unwrap()).unwrap();
+
+            let updated = get_prices(root.path(), false).await.unwrap();
+            assert_eq!(updated.source, "bundled");
+            for model in new_models {
+                assert!(updated
+                    .snapshot
+                    .prices
+                    .iter()
+                    .any(|price| price.model == model));
+            }
+
+            cached = bundled;
+            cached.updated_at += 1;
+            std::fs::write(&path, serde_json::to_vec(&cached).unwrap()).unwrap();
+            let updated = get_prices(root.path(), false).await.unwrap();
+            assert_eq!(updated.source, "cache");
+            assert_eq!(updated.snapshot.updated_at, cached.updated_at);
         });
     }
 }
