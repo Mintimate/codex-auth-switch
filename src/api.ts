@@ -156,18 +156,26 @@ export type CodexConfigChoice = {
 
 export type CodexManagedConfig = {
   credentialStorage: CodexConfigChoice;
+  approvalPolicy: CodexConfigChoice;
+  sandboxMode: CodexConfigChoice;
   context: CodexContextConfig;
+  serviceTier: CodexConfigChoice;
   reasoningEffort: CodexConfigChoice;
   reasoningSummary: CodexConfigChoice;
   modelVerbosity: CodexConfigChoice;
+  personality: CodexConfigChoice;
   webSearch: CodexConfigChoice;
 };
 
 export type CodexConfigKey =
   | "credentialStorage"
+  | "approvalPolicy"
+  | "sandboxMode"
+  | "serviceTier"
   | "reasoningEffort"
   | "reasoningSummary"
   | "modelVerbosity"
+  | "personality"
   | "webSearch";
 
 export type DeviceLoginResponse = {
@@ -647,10 +655,14 @@ const previewCodexContextConfig: CodexContextConfig = {
 
 const previewCodexManagedConfig: CodexManagedConfig = {
   credentialStorage: { value: "file" },
+  approvalPolicy: { value: "on-request" },
+  sandboxMode: { value: "workspace-write" },
   context: previewCodexContextConfig,
+  serviceTier: { value: "default" },
   reasoningEffort: { value: "high" },
   reasoningSummary: { value: "auto" },
   modelVerbosity: { value: "medium" },
+  personality: { value: "default" },
   webSearch: { value: "cached" },
 };
 

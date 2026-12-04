@@ -1,5 +1,6 @@
 import { isPublicDemo } from "./runtime";
 import { useCallback, useEffect, useState } from "react";
+import { Check, ChevronDown, Copy, FileCode2 } from "lucide-react";
 import {
   CodexConfigChoice,
   CodexConfigKey,
@@ -17,15 +18,31 @@ import {
   usePageGuide,
 } from "./PageGuide";
 
-type Option = { label: string; value: string };
+type Option = { label: string; value: string; danger?: boolean };
 
 const CONFIG_TOML_KEYS: Record<CodexConfigKey, string> = {
   credentialStorage: "cli_auth_credentials_store",
+  approvalPolicy: "approval_policy",
+  sandboxMode: "sandbox_mode",
+  serviceTier: "service_tier",
   reasoningEffort: "model_reasoning_effort",
   reasoningSummary: "model_reasoning_summary",
   modelVerbosity: "model_verbosity",
+  personality: "personality",
   webSearch: "web_search",
 };
+
+const CONFIG_PREVIEW_ORDER: CodexConfigKey[] = [
+  "credentialStorage",
+  "approvalPolicy",
+  "sandboxMode",
+  "serviceTier",
+  "reasoningEffort",
+  "reasoningSummary",
+  "modelVerbosity",
+  "personality",
+  "webSearch",
+];
 
 function ConfigChoiceControl({
   customLabel,
@@ -56,7 +73,7 @@ function ConfigChoiceControl({
         <button
           key={option.value}
           type="button"
-          className={value === option.value ? "active" : ""}
+          className={`${value === option.value ? "active" : ""}${option.danger ? " is-danger" : ""}`}
           aria-pressed={value === option.value}
           disabled={disabled || option.value === "custom"}
           onClick={() => onChange(option.value)}
@@ -91,6 +108,7 @@ export function CodexConfigPanel({
   const [loading, setLoading] = useState(true);
   const [savingKey, setSavingKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
 
   const guideReady = !loading && savingKey === null && Boolean(config || error);
   const guide = usePageGuide({
@@ -199,8 +217,16 @@ export function CodexConfigPanel({
     { label: t("contextModeOneMillion"), value: "oneMillion" },
   ];
 
-  const contextPreview = config
+  const activeOverrideCount = config
+    ? CONFIG_PREVIEW_ORDER.filter((key) => config[key].value !== "default")
+        .length + (config.context.mode !== "default" ? 1 : 0)
+    : 0;
+
+  const fullTomlPreview = config
     ? [
+        ...CONFIG_PREVIEW_ORDER.map((key) =>
+          choiceLine(CONFIG_TOML_KEYS[key], config[key], t),
+        ),
         config.context.contextWindow === null
           ? `# model_context_window ${t("contextConfigValueNotSet")}`
           : `model_context_window = ${config.context.contextWindow}`,
@@ -210,32 +236,58 @@ export function CodexConfigPanel({
       ].join("\n")
     : `# ${t("contextConfigLoading")}`;
 
+  const copyTomlPreview = async () => {
+    try {
+      await navigator.clipboard.writeText(fullTomlPreview);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // 忽略剪贴板权限拒绝。
+    }
+  };
+
+  const actualChoiceValue = (choice: CodexConfigChoice) => {
+    if (choice.value === "default") return t("configUseDefault");
+    if (choice.value === "custom") return t("contextModeCustom");
+    return `= "${choice.value}"`;
+  };
+
+  const actualContextValue = config
+    ? config.context.contextWindow === null &&
+      config.context.autoCompactTokenLimit === null
+      ? t("configUseDefault")
+      : `${config.context.contextWindow ?? "—"} / ${config.context.autoCompactTokenLimit ?? "—"}`
+    : "…";
+
   const row = (
     key: CodexConfigKey,
     title: string,
     hint: string,
     options: Option[],
   ) => (
-    <div className="settings-row" data-guide={`config-${key}`}>
-      <div>
-        <strong>{title}</strong>
+    <div className="settings-row config-row" data-guide={`config-${key}`}>
+      <div className="config-row-copy">
+        <div className="config-row-title">
+          <strong>{title}</strong>
+          <code className="config-key-tag">{CONFIG_TOML_KEYS[key]}</code>
+        </div>
         <span>{hint}</span>
-        <pre className="config-inline-preview">
-          <code>
-            {config
-              ? choiceLine(CONFIG_TOML_KEYS[key], config[key], t)
-              : `# ${t("contextConfigLoading")}`}
-          </code>
-        </pre>
       </div>
-      <ConfigChoiceControl
-        customLabel={t("contextModeCustom")}
-        disabled={isPublicDemo || loading || savingKey !== null || !config}
-        label={title}
-        options={options}
-        value={config?.[key].value ?? "default"}
-        onChange={(value) => void changeChoice(key, value)}
-      />
+      <div className="config-row-control">
+        <ConfigChoiceControl
+          customLabel={t("contextModeCustom")}
+          disabled={isPublicDemo || loading || savingKey !== null || !config}
+          label={title}
+          options={options}
+          value={config?.[key].value ?? "default"}
+          onChange={(value) => void changeChoice(key, value)}
+        />
+        <code
+          className={`config-actual-value${config && config[key].value !== "default" ? " is-set" : ""}`}
+        >
+          {config ? actualChoiceValue(config[key]) : "…"}
+        </code>
+      </div>
     </div>
   );
 
@@ -246,7 +298,6 @@ export function CodexConfigPanel({
           <span className="eyebrow">config.toml</span>
           <h2>{t("codexConfigPageTitle")}</h2>
           <p>{t("codexConfigPageDescription")}</p>
-          <p>{t("configGuideSaveHint")}</p>
         </div>
         <GuideButton onClick={guide.start} disabled={!guideReady} t={t} />
       </header>
@@ -274,8 +325,59 @@ export function CodexConfigPanel({
       <div className="settings-grid">
         <section className="settings-group">
           <div className="settings-group-heading">
-            <h3>{t("configAccountAndContext")}</h3>
-            <p>{t("configAccountAndContextHint")}</p>
+            <h3>{t("configModelPerformance")}</h3>
+            <p>{t("configModelPerformanceHint")}</p>
+          </div>
+          <div className="settings-row config-row" data-guide="config-context">
+            <div className="config-row-copy">
+              <div className="config-row-title">
+                <strong>{t("contextWindow")}</strong>
+                <code className="config-key-tag">model_context_window</code>
+              </div>
+              <span>{t("contextConfigPageHint")}</span>
+            </div>
+            <div className="config-row-control">
+              <ConfigChoiceControl
+                customLabel={t("contextModeCustom")}
+                disabled={
+                  isPublicDemo || loading || savingKey !== null || !config
+                }
+                label={t("contextWindow")}
+                options={contextOptions}
+                value={config?.context.mode ?? "default"}
+                onChange={(value) => void changeContext(value)}
+              />
+              <code
+                className={`config-actual-value${config && config.context.mode !== "default" ? " is-set" : ""}`}
+              >
+                {actualContextValue}
+              </code>
+            </div>
+          </div>
+          {row("serviceTier", t("serviceTier"), t("serviceTierHint"), [
+            { label: t("configUseDefault"), value: "default" },
+            { label: t("serviceTierFast"), value: "fast" },
+            { label: t("serviceTierFlex"), value: "flex" },
+          ])}
+          {row(
+            "reasoningEffort",
+            t("reasoningEffort"),
+            t("reasoningEffortHint"),
+            [
+              { label: t("configUseDefault"), value: "default" },
+              { label: t("reasoningMinimal"), value: "minimal" },
+              { label: t("reasoningLow"), value: "low" },
+              { label: t("reasoningMedium"), value: "medium" },
+              { label: t("reasoningHigh"), value: "high" },
+              { label: t("reasoningXHigh"), value: "xhigh" },
+            ],
+          )}
+        </section>
+
+        <section className="settings-group">
+          <div className="settings-group-heading">
+            <h3>{t("configSecurityAndAccount")}</h3>
+            <p>{t("configSecurityAndAccountHint")}</p>
           </div>
           {row(
             "credentialStorage",
@@ -291,45 +393,29 @@ export function CodexConfigPanel({
               { label: t("credentialStorageKeyring"), value: "keyring" },
             ],
           )}
-          <div className="settings-row" data-guide="config-context">
-            <div>
-              <strong>{t("contextWindow")}</strong>
-              <span>{t("contextConfigPageHint")}</span>
-              <pre className="config-inline-preview">
-                <code>{contextPreview}</code>
-              </pre>
-            </div>
-            <ConfigChoiceControl
-              customLabel={t("contextModeCustom")}
-              disabled={
-                isPublicDemo || loading || savingKey !== null || !config
-              }
-              label={t("contextWindow")}
-              options={contextOptions}
-              value={config?.context.mode ?? "default"}
-              onChange={(value) => void changeContext(value)}
-            />
-          </div>
+          {row("approvalPolicy", t("approvalPolicy"), t("approvalPolicyHint"), [
+            { label: t("configUseDefault"), value: "default" },
+            { label: t("approvalOnRequest"), value: "on-request" },
+            { label: t("approvalGranular"), value: "granular" },
+            { label: t("approvalNever"), value: "never", danger: true },
+          ])}
+          {row("sandboxMode", t("sandboxMode"), t("sandboxModeHint"), [
+            { label: t("configUseDefault"), value: "default" },
+            { label: t("sandboxReadOnly"), value: "read-only" },
+            { label: t("sandboxWorkspaceWrite"), value: "workspace-write" },
+            {
+              label: t("sandboxDangerFull"),
+              value: "danger-full-access",
+              danger: true,
+            },
+          ])}
         </section>
 
         <section className="settings-group">
           <div className="settings-group-heading">
-            <h3>{t("configModelOutput")}</h3>
-            <p>{t("configModelOutputHint")}</p>
+            <h3>{t("configOutputAndTools")}</h3>
+            <p>{t("configOutputAndToolsHint")}</p>
           </div>
-          {row(
-            "reasoningEffort",
-            t("reasoningEffort"),
-            t("reasoningEffortHint"),
-            [
-              { label: t("configUseDefault"), value: "default" },
-              { label: t("reasoningMinimal"), value: "minimal" },
-              { label: t("reasoningLow"), value: "low" },
-              { label: t("reasoningMedium"), value: "medium" },
-              { label: t("reasoningHigh"), value: "high" },
-              { label: t("reasoningXHigh"), value: "xhigh" },
-            ],
-          )}
           {row(
             "reasoningSummary",
             t("reasoningSummary"),
@@ -348,13 +434,12 @@ export function CodexConfigPanel({
             { label: t("reasoningMedium"), value: "medium" },
             { label: t("reasoningHigh"), value: "high" },
           ])}
-        </section>
-
-        <section className="settings-group">
-          <div className="settings-group-heading">
-            <h3>{t("configTools")}</h3>
-            <p>{t("configToolsHint")}</p>
-          </div>
+          {row("personality", t("personalityMode"), t("personalityModeHint"), [
+            { label: t("configUseDefault"), value: "default" },
+            { label: t("personalityPragmatic"), value: "pragmatic" },
+            { label: t("personalityFriendly"), value: "friendly" },
+            { label: t("configNone"), value: "none" },
+          ])}
           {row("webSearch", t("webSearchMode"), t("webSearchModeHint"), [
             { label: t("configUseDefault"), value: "default" },
             { label: t("webSearchDisabled"), value: "disabled" },
@@ -363,6 +448,42 @@ export function CodexConfigPanel({
             { label: t("webSearchLive"), value: "live" },
           ])}
         </section>
+
+        <details className="config-toml-card">
+          <summary>
+            <span className="config-toml-summary-title">
+              <FileCode2 size={16} aria-hidden="true" />
+              <strong>{t("configTomlPreviewTitle")}</strong>
+              {config && (
+                <span className="config-override-badge">
+                  {t("configActiveOverrides", { count: activeOverrideCount })}
+                </span>
+              )}
+            </span>
+            <ChevronDown size={15} aria-hidden="true" />
+          </summary>
+          <div className="config-toml-body">
+            <div className="config-toml-toolbar">
+              <span>{t("configTomlPreviewHint")}</span>
+              <button
+                type="button"
+                className="text-button config-copy-button"
+                disabled={!config}
+                onClick={() => void copyTomlPreview()}
+              >
+                {copied ? (
+                  <Check size={14} aria-hidden="true" />
+                ) : (
+                  <Copy size={14} aria-hidden="true" />
+                )}
+                {t(copied ? "configTomlCopied" : "configTomlCopy")}
+              </button>
+            </div>
+            <pre className="config-toml-pre">
+              <code>{fullTomlPreview}</code>
+            </pre>
+          </div>
+        </details>
       </div>
       <PageGuide guide={guide} steps={guideSteps} t={t} />
     </div>
