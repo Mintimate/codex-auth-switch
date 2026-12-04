@@ -4100,24 +4100,155 @@ button:disabled {
   grid-template-columns: 1fr;
 }
 
+.config-row {
+  align-items: center;
+}
+
+.config-row-copy {
+  min-width: 0;
+}
+
+.config-row-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+
+.config-key-tag {
+  padding: 2px 7px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: var(--text-caption);
+  line-height: var(--leading-tight);
+}
+
 .config-choice-control {
   max-width: 620px;
   flex-wrap: wrap;
   justify-content: flex-end;
 }
 
-.config-inline-preview {
-  width: fit-content;
-  max-width: min(100%, 620px);
-  overflow-x: auto;
-  margin: 10px 0 0;
+.config-row-control {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 5px;
+  min-width: 0;
+}
+
+.config-actual-value {
+  color: var(--muted-soft);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: var(--text-caption);
+  line-height: var(--leading-tight);
+  text-align: end;
+}
+
+.config-actual-value.is-set {
+  color: var(--accent-deep);
+}
+
+.config-choice-control button.is-danger.active {
+  border-color: var(--error-border);
+  background: var(--error-bg);
+  color: var(--danger);
+}
+
+.config-toml-card {
   border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface);
-  padding: 7px 9px;
+  border-radius: 16px;
+  background: var(--card);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+
+.config-toml-card summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 15px 20px;
   color: var(--foreground);
+  cursor: pointer;
+  list-style: none;
+}
+
+.config-toml-card summary::-webkit-details-marker {
+  display: none;
+}
+
+.config-toml-card summary > svg {
+  color: var(--muted);
+  transition: transform 160ms ease;
+}
+
+.config-toml-card[open] summary > svg {
+  transform: rotate(180deg);
+}
+
+.config-toml-summary-title {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: var(--text-body);
+}
+
+.config-toml-summary-title svg {
+  color: var(--accent-deep);
+}
+
+.config-override-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-deep);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
+}
+
+.config-toml-body {
+  padding: 0 20px 18px;
+  border-top: 1px solid var(--border);
+}
+
+.config-toml-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 12px 0 10px;
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+
+.config-copy-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  font-size: var(--text-caption);
+  color: var(--accent-deep);
+}
+
+.config-toml-pre {
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--foreground);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: var(--text-caption);
   line-height: var(--leading-relaxed);
+  overflow-x: auto;
   white-space: pre;
 }
 
