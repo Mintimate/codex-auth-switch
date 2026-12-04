@@ -3845,8 +3845,11 @@ button:disabled {
 
 .quota-activity-overview {
   min-width: 0;
-  padding: 20px 0 16px;
-  border-bottom: 1px solid var(--border);
+  padding: 18px 20px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--card);
+  box-shadow: var(--shadow);
   container: quota-activity / inline-size;
 }
 
@@ -7094,19 +7097,28 @@ button:disabled {
   container: quota-overview / inline-size;
 }
 
+.quota-loaded-content {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+
 .quota-overview-stats {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 20px;
-  padding: 4px 0 22px;
-  border-bottom: 1px solid var(--border);
+  gap: 12px;
 }
 
 .quota-overview-stat {
   display: grid;
   min-width: 0;
   align-content: start;
-  gap: 7px;
+  gap: 6px;
+  padding: 15px 18px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--card);
+  box-shadow: var(--shadow);
 }
 
 .quota-overview-stat > span {
@@ -7116,8 +7128,10 @@ button:disabled {
 
 .quota-overview-stat > strong {
   color: var(--foreground);
-  font-size: var(--text-display);
+  font-size: var(--text-stat);
+  font-weight: var(--weight-bold);
   line-height: var(--leading-tight);
+  letter-spacing: -0.025em;
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
@@ -7138,7 +7152,15 @@ button:disabled {
 
 .quota-comparison {
   min-width: 0;
-  margin-top: 22px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--card);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+
+.quota-comparison > [data-guide="quota-filters"] {
+  padding: 16px 18px 12px;
 }
 
 .quota-table-toolbar,
@@ -7159,6 +7181,10 @@ button:disabled {
   flex-wrap: wrap;
 }
 
+.quota-table-footer {
+  padding: 10px 18px 14px;
+}
+
 .quota-table-toolbar h3 {
   margin: 0;
   font-size: var(--text-heading);
@@ -7166,20 +7192,32 @@ button:disabled {
 
 .quota-table-tools {
   min-width: 0;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+}
+
+.quota-table-tools .select-control {
+  width: 210px;
+  flex: 0 1 210px;
+}
+
+.quota-table-tools .select-control select {
+  min-height: 36px;
+  padding-top: 6px;
+  padding-bottom: 6px;
+  font-size: var(--text-caption);
 }
 
 .quota-search {
   display: flex;
-  width: 210px;
+  width: 190px;
   max-width: 100%;
-  height: 46px;
+  height: 36px;
   align-items: center;
   gap: 6px;
   border: 1px solid var(--border);
-  border-radius: 11px;
+  border-radius: 10px;
   background: var(--input);
-  padding: 0 14px;
+  padding: 0 11px;
   color: var(--muted);
 }
 
@@ -7191,7 +7229,7 @@ button:disabled {
   background: transparent;
   color: var(--foreground);
   font: inherit;
-  font-size: var(--text-body);
+  font-size: var(--text-caption);
 }
 
 .quota-search input::-webkit-search-cancel-button {
@@ -7207,7 +7245,13 @@ button:disabled {
   flex: none;
 }
 
-.quota-filter-bar,
+.quota-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 12px;
+}
+
 .quota-detail-tabs {
   display: flex;
   flex-wrap: wrap;
@@ -7215,7 +7259,36 @@ button:disabled {
   margin-top: 12px;
 }
 
-.quota-filter-bar button,
+.quota-filter-bar button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  padding: 4px 11px;
+  color: var(--muted);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  transition:
+    border-color 140ms ease,
+    background 140ms ease,
+    color 140ms ease;
+}
+
+.quota-filter-bar button:hover {
+  border-color: var(--border-strong);
+  color: var(--foreground);
+}
+
+.quota-filter-bar button[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-deep);
+  font-weight: var(--weight-semibold);
+}
+
 .quota-detail-tabs button {
   display: inline-flex;
   align-items: center;
@@ -7229,16 +7302,18 @@ button:disabled {
   font-weight: var(--weight-semibold);
 }
 
-.quota-filter-bar button[aria-pressed="true"],
 .quota-detail-tabs button[aria-selected="true"] {
   border-bottom-color: var(--accent);
   color: var(--accent-deep);
 }
 
 .quota-filter-bar button span {
-  min-width: 18px;
   color: var(--muted-soft);
   font-variant-numeric: tabular-nums;
+}
+
+.quota-filter-bar button[aria-pressed="true"] span {
+  color: var(--accent-deep);
 }
 
 .quota-table-scroll {
@@ -7246,12 +7321,11 @@ button:disabled {
   max-width: 100%;
   overflow-x: auto;
   border-top: 1px solid var(--border);
-  border-bottom: 1px solid var(--border);
 }
 
 .quota-comparison-table {
   width: 100%;
-  min-width: 860px;
+  min-width: 680px;
   border-collapse: collapse;
   table-layout: fixed;
   text-align: left;
@@ -7259,34 +7333,40 @@ button:disabled {
 }
 
 .quota-comparison-table thead {
-  background: var(--hint);
+  background: var(--surface);
   color: var(--muted);
 }
 
 .quota-comparison-table thead th {
-  padding: 10px;
+  padding: 9px 10px;
   font-size: var(--text-caption);
   font-weight: var(--weight-medium);
   overflow-wrap: anywhere;
 }
 
 .quota-comparison-table th:first-child {
-  width: 25%;
+  width: 24%;
   position: sticky;
   left: 0;
   z-index: 1;
+  padding-inline-start: 18px;
 }
 
 .quota-comparison-table thead th:first-child {
-  background: var(--hint);
+  background: var(--surface);
 }
 
 .quota-comparison-table th:nth-child(2) {
-  width: 14%;
+  width: 15%;
 }
 
 .quota-comparison-table th:nth-child(3) {
   width: 17%;
+}
+
+.quota-comparison-table th:nth-child(4),
+.quota-comparison-table th:nth-child(5) {
+  width: 11%;
 }
 
 .quota-comparison-table th:nth-child(6) {
@@ -7294,17 +7374,22 @@ button:disabled {
 }
 
 .quota-comparison-table th:last-child {
-  width: 80px;
+  width: 96px;
+  padding-inline-end: 14px;
 }
 
 .quota-comparison-table tbody th,
 .quota-comparison-table td {
-  height: 72px;
+  height: 64px;
   padding: 10px;
   border-top: 1px solid var(--border);
   background: var(--card-solid);
   font-weight: var(--weight-regular);
   vertical-align: middle;
+}
+
+.quota-comparison-table tbody td:last-child {
+  padding-inline-end: 14px;
 }
 
 .quota-comparison-table tbody tr:hover > * {
@@ -7434,10 +7519,11 @@ button:disabled {
 }
 
 .quota-timeline-disclosure {
-  margin-top: 12px;
-  border-top: 1px solid var(--border);
-  border-bottom: 1px solid var(--border);
-  padding: 14px 0;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--card);
+  box-shadow: var(--shadow);
+  padding: 14px 18px;
 }
 
 .quota-timeline-disclosure summary {
