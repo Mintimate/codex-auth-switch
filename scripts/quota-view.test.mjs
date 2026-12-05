@@ -2,15 +2,21 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   aggregateDailyUsage,
+  bucketMinRemainingPercent,
   compareQuotaNumbers,
+  extraQuotaBuckets,
   formatCount,
+  minRemainingQuotaPercent,
   nextQuotaReset,
   normalizeDailyUsage,
   quotaLevel,
   quotaUsageUpdatedAt,
+  recentDailySeries,
+  recommendSwitchAccount,
   remainingQuotaPercent,
   summaryQuotaBucket,
   recentTokenUsage,
+  summarizeAccountPool,
   summarizeQuotas,
   summarizeUsageFreshness,
 } from "../src/quotaView.ts";
@@ -330,4 +336,107 @@ test("recent totals and activity use the same daily normalization", () => {
   assert.equal(recentTokenUsage(buckets, 7).tokens, total);
   assert.equal(recentTokenUsage(buckets, 30).tokens, total);
   assert.equal(summarizeQuotas([account]).sevenDays.tokens, total);
+});
+
+test("extra quota buckets exclude the main codex bucket and compute min remaining", () => {
+  const core = {
+    id: "codex",
+    name: null,
+    primary: { usedPercent: 35, windowMinutes: 300, resetsAt: null },
+    secondary: { usedPercent: 60, windowMinutes: 10080, resetsAt: null },
+  };
+  const spark = {
+    id: "codex_spark",
+    name: "GPT-5.3-Codex-Spark",
+    primary: { usedPercent: 12, windowMinutes: 300, resetsAt: null },
+    secondary: { usedPercent: 25, windowMinutes: 10080, resetsAt: null },
+  };
+  const empty = { id: "empty", name: "Empty", primary: null, secondary: null };
+  const sample = quota({ buckets: [core, spark, empty] });
+  const extras = extraQuotaBuckets(sample);
+  assert.equal(extras.length, 1);
+  assert.equal(extras[0].id, "codex_spark");
+  assert.equal(bucketMinRemainingPercent(spark), 75);
+  assert.equal(minRemainingQuotaPercent(sample), 40);
+  assert.deepEqual(extraQuotaBuckets(quota({ success: false })), []);
+});
+
+test("recent daily series returns ordered window with zero-filled gaps and null when missing", () => {
+  const series = recentDailySeries(
+    [
+      { startDate: day(-6), tokens: 15 },
+      { startDate: day(0), tokens: 42 },
+    ],
+    7,
+  );
+  assert.equal(series?.length, 7);
+  assert.equal(series?.[0].date, day(-6));
+  assert.equal(series?.[0].tokens, 15);
+  assert.equal(series?.[3].tokens, 0);
+  assert.equal(series?.[6].date, day(0));
+  assert.equal(series?.[6].tokens, 42);
+  assert.equal(recentDailySeries([], 7), null);
+});
+
+test("account pool summary and switch recommendation reflect health and tighter thresholds", () => {
+  const now = Math.floor(Date.now() / 1000);
+  const accounts = [
+    {
+      id: "profile-1",
+      label: "Primary",
+      accountId: "account-1",
+      email: "a@example.com",
+      createdAt: 1,
+      updatedAt: 1,
+      active: true,
+    },
+    {
+      id: "profile-2",
+      label: "Backup",
+      accountId: "account-2",
+      email: "b@example.com",
+      createdAt: 1,
+      updatedAt: 1,
+      active: false,
+    },
+  ];
+  const healthyQuotas = [
+    quota({
+      profileId: "profile-1",
+      accountId: "account-1",
+      primary: { usedPercent: 20, windowMinutes: 300, resetsAt: null },
+      resetCredits: { availableCount: 1, expiresAt: [now + 3600] },
+    }),
+    quota({
+      profileId: "profile-2",
+      accountId: "account-2",
+      primary: { usedPercent: 10, windowMinutes: 300, resetsAt: null },
+      resetCredits: { availableCount: 2, expiresAt: [now + 1800] },
+    }),
+  ];
+  const pool = summarizeAccountPool(accounts, healthyQuotas);
+  assert.equal(pool.totalAccounts, 2);
+  assert.equal(pool.healthyCount, 2);
+  assert.equal(pool.today.tokens, 20);
+  assert.equal(pool.credits, 3);
+  assert.equal(pool.earliestCreditExpiry, now + 1800);
+  assert.equal(recommendSwitchAccount(accounts, healthyQuotas), null);
+
+  const tightQuotas = [
+    quota({
+      profileId: "profile-1",
+      accountId: "account-1",
+      primary: { usedPercent: 85, windowMinutes: 300, resetsAt: null },
+    }),
+    quota({
+      profileId: "profile-2",
+      accountId: "account-2",
+      primary: { usedPercent: 12, windowMinutes: 300, resetsAt: null },
+      planType: "plus",
+    }),
+  ];
+  const recommendation = recommendSwitchAccount(accounts, tightQuotas);
+  assert.equal(recommendation?.account.id, "profile-2");
+  assert.equal(recommendation?.remaining, 88);
+  assert.equal(recommendation?.planType, "plus");
 });

@@ -1,4 +1,10 @@
-import type { AccountQuota, AccountUsageDailyBucket, UsageWindow } from "./api";
+import type {
+  AccountQuota,
+  AccountSummary,
+  AccountUsageDailyBucket,
+  QuotaBucket,
+  UsageWindow,
+} from "./api";
 import type { Locale, Translate } from "./i18n";
 
 export type QuotaLevel =
@@ -54,6 +60,29 @@ export const formatDate = (
     minute: "2-digit",
   }).format(timestamp * 1000);
 
+export const formatShortClock = (timestamp: number, locale: Locale) => {
+  const target = new Date(timestamp * 1000);
+  const now = new Date();
+  const sameDay =
+    target.getFullYear() === now.getFullYear() &&
+    target.getMonth() === now.getMonth() &&
+    target.getDate() === now.getDate();
+  if (sameDay) {
+    return new Intl.DateTimeFormat(locale, {
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    }).format(target);
+  }
+  return new Intl.DateTimeFormat(locale, {
+    month: "numeric",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).format(target);
+};
+
 export const formatRelative = (timestamp: number, locale: Locale) => {
   const seconds = timestamp - Date.now() / 1000;
   const formatter = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
@@ -88,13 +117,41 @@ export const quotaWindows = (quota: AccountQuota) =>
     ),
   );
 
-// 首页最多展示一个额度池，避免把不同模型的窗口混为同一份额度。
+// 首页优先展示核心额度池，其余模型专属额度池单独紧凑列出。
 export const summaryQuotaBucket = (quota: AccountQuota | null) => {
   if (!quota?.success) return null;
   const buckets = quotaBuckets(quota).filter(
     (bucket) => bucket.primary || bucket.secondary,
   );
   return buckets.find((bucket) => bucket.id === "codex") ?? buckets[0] ?? null;
+};
+
+export const extraQuotaBuckets = (
+  quota: AccountQuota | null,
+): QuotaBucket[] => {
+  if (!quota?.success) return [];
+  const main = summaryQuotaBucket(quota);
+  return quotaBuckets(quota).filter(
+    (bucket) =>
+      bucket !== main &&
+      bucket.id !== main?.id &&
+      Boolean(bucket.primary || bucket.secondary),
+  );
+};
+
+export const bucketMinRemainingPercent = (bucket: QuotaBucket) => {
+  const percents = [bucket.primary, bucket.secondary]
+    .map((window) => remainingQuotaPercent(window))
+    .filter((value): value is number => value !== null);
+  return percents.length ? Math.min(...percents) : null;
+};
+
+export const minRemainingQuotaPercent = (quota: AccountQuota | null) => {
+  if (!quota?.success) return null;
+  const percents = quotaWindows(quota)
+    .map((window) => remainingQuotaPercent(window))
+    .filter((value): value is number => value !== null);
+  return percents.length ? Math.min(...percents) : null;
 };
 
 export const remainingQuotaPercent = (window: UsageWindow | null) => {
@@ -257,6 +314,24 @@ export const recentTokenUsage = (
   return days.size ? { end, start, tokens } : null;
 };
 
+export const recentDailySeries = (
+  buckets: AccountUsageDailyBucket[],
+  dayCount: number,
+) => {
+  const days = normalizeDailyUsage(buckets);
+  if (!days.size || dayCount <= 0) return null;
+  const end = new Date();
+  end.setUTCHours(0, 0, 0, 0);
+  const series: { date: string; tokens: number }[] = [];
+  for (let offset = dayCount - 1; offset >= 0; offset -= 1) {
+    const date = new Date(end);
+    date.setUTCDate(date.getUTCDate() - offset);
+    const iso = date.toISOString().slice(0, 10);
+    series.push({ date: iso, tokens: days.get(iso) ?? 0 });
+  }
+  return series;
+};
+
 export const nextQuotaReset = (quota: AccountQuota | null) => {
   if (!quota?.success) return null;
   const futureResets = quotaWindows(quota)
@@ -382,4 +457,84 @@ export const summarizeQuotas = (quotas: AccountQuota[]) => {
       : null,
     creditAccounts: credits.length,
   };
+};
+
+export const summarizeAccountPool = (
+  accounts: AccountSummary[],
+  quotas: AccountQuota[],
+) => {
+  const summary = summarizeQuotas(quotas);
+  const successful = latestSuccessfulQuotas(quotas);
+  const totalAccounts = new Set(accounts.map((account) => account.accountId))
+    .size;
+  let healthyCount = 0;
+  let attentionCount = 0;
+  let tightCount = 0;
+  for (const quota of successful) {
+    const level = quotaLevel(quota);
+    if (level === "healthy") healthyCount += 1;
+    else if (level === "attention") attentionCount += 1;
+    else if (level === "tight") tightCount += 1;
+  }
+  const todayValues = successful.flatMap((quota) => {
+    const usage = quota.officialUsage
+      ? recentTokenUsage(quota.officialUsage.dailyUsageBuckets, 1)
+      : null;
+    return usage ? [usage.tokens] : [];
+  });
+  const now = Date.now() / 1000;
+  const futureExpiries = successful
+    .flatMap((quota) => quota.resetCredits?.expiresAt ?? [])
+    .filter((at) => at > now);
+
+  return {
+    ...summary,
+    totalAccounts,
+    healthyCount,
+    attentionCount,
+    tightCount,
+    today: {
+      tokens: todayValues.length
+        ? todayValues.reduce((sum, value) => sum + value, 0)
+        : null,
+      count: todayValues.length,
+    },
+    earliestCreditExpiry: futureExpiries.length
+      ? Math.min(...futureExpiries)
+      : null,
+  };
+};
+
+export const recommendSwitchAccount = (
+  accounts: AccountSummary[],
+  quotas: AccountQuota[],
+) => {
+  const active = accounts.find((account) => account.active) ?? null;
+  if (!active) return null;
+  const byProfile = new Map(quotas.map((quota) => [quota.profileId, quota]));
+  const activeQuota = byProfile.get(active.id) ?? null;
+  const activeRemaining = minRemainingQuotaPercent(activeQuota);
+  // 当前账号剩余充足（> 30%）时无需打扰推荐切换。
+  if (activeRemaining === null || activeRemaining > 30) return null;
+
+  let best: {
+    account: AccountSummary;
+    remaining: number;
+    planType: string | null;
+  } | null = null;
+  for (const account of accounts) {
+    if (account.id === active.id || account.pendingLogin) continue;
+    const quota = byProfile.get(account.id) ?? null;
+    const remaining = minRemainingQuotaPercent(quota);
+    if (remaining === null) continue;
+    if (remaining < 40 || remaining < activeRemaining + 15) continue;
+    if (!best || remaining > best.remaining) {
+      best = {
+        account,
+        remaining,
+        planType: quota?.planType ?? null,
+      };
+    }
+  }
+  return best;
 };
