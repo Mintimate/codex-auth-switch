@@ -19,6 +19,7 @@ import {
   summarizeAccountPool,
   summarizeQuotas,
   summarizeUsageFreshness,
+  yesterdayTokenUsage,
 } from "../src/quotaView.ts";
 
 const day = (offset) => {
@@ -361,21 +362,60 @@ test("extra quota buckets exclude the main codex bucket and compute min remainin
   assert.deepEqual(extraQuotaBuckets(quota({ success: false })), []);
 });
 
-test("recent daily series returns ordered window with zero-filled gaps and null when missing", () => {
-  const series = recentDailySeries(
+test("recent daily series returns ordered window, falls back to UTC yesterday when today is missing or zero", () => {
+  const withToday = recentDailySeries(
     [
       { startDate: day(-6), tokens: 15 },
       { startDate: day(0), tokens: 42 },
     ],
     7,
   );
-  assert.equal(series?.length, 7);
-  assert.equal(series?.[0].date, day(-6));
-  assert.equal(series?.[0].tokens, 15);
-  assert.equal(series?.[3].tokens, 0);
-  assert.equal(series?.[6].date, day(0));
-  assert.equal(series?.[6].tokens, 42);
+  assert.equal(withToday?.length, 7);
+  assert.equal(withToday?.[0].date, day(-6));
+  assert.equal(withToday?.[0].tokens, 15);
+  assert.equal(withToday?.[3].tokens, 0);
+  assert.equal(withToday?.[6].date, day(0));
+  assert.equal(withToday?.[6].tokens, 42);
+
+  const withoutToday = recentDailySeries(
+    [
+      { startDate: day(-7), tokens: 12 },
+      { startDate: day(-1), tokens: 88 },
+    ],
+    7,
+  );
+  assert.equal(withoutToday?.length, 7);
+  assert.equal(withoutToday?.[0].date, day(-7));
+  assert.equal(withoutToday?.[0].tokens, 12);
+  assert.equal(withoutToday?.[6].date, day(-1));
+  assert.equal(withoutToday?.[6].tokens, 88);
+
+  const withZeroToday = recentDailySeries(
+    [
+      { startDate: day(-1), tokens: 64 },
+      { startDate: day(0), tokens: 0 },
+    ],
+    7,
+  );
+  assert.equal(withZeroToday?.[6].date, day(-1));
+  assert.equal(withZeroToday?.[6].tokens, 64);
+
   assert.equal(recentDailySeries([], 7), null);
+});
+
+test("yesterday token usage reads full UTC yesterday and distinguishes empty data", () => {
+  assert.equal(
+    yesterdayTokenUsage([
+      { startDate: day(-1), tokens: 1234 },
+      { startDate: day(0), tokens: 56 },
+    ])?.tokens,
+    1234,
+  );
+  assert.equal(
+    yesterdayTokenUsage([{ startDate: day(-3), tokens: 500 }])?.tokens,
+    0,
+  );
+  assert.equal(yesterdayTokenUsage([]), null);
 });
 
 test("account pool summary and switch recommendation reflect health and tighter thresholds", () => {
@@ -406,18 +446,29 @@ test("account pool summary and switch recommendation reflect health and tighter 
       accountId: "account-1",
       primary: { usedPercent: 20, windowMinutes: 300, resetsAt: null },
       resetCredits: { availableCount: 1, expiresAt: [now + 3600] },
+      officialUsage: {
+        ...quota().officialUsage,
+        dailyUsageBuckets: [
+          { startDate: day(-1), tokens: 15 },
+          { startDate: day(0), tokens: 10 },
+        ],
+      },
     }),
     quota({
       profileId: "profile-2",
       accountId: "account-2",
       primary: { usedPercent: 10, windowMinutes: 300, resetsAt: null },
       resetCredits: { availableCount: 2, expiresAt: [now + 1800] },
+      officialUsage: {
+        ...quota().officialUsage,
+        dailyUsageBuckets: [{ startDate: day(-1), tokens: 25 }],
+      },
     }),
   ];
   const pool = summarizeAccountPool(accounts, healthyQuotas);
   assert.equal(pool.totalAccounts, 2);
   assert.equal(pool.healthyCount, 2);
-  assert.equal(pool.today.tokens, 20);
+  assert.equal(pool.yesterday.tokens, 40);
   assert.equal(pool.credits, 3);
   assert.equal(pool.earliestCreditExpiry, now + 1800);
   assert.equal(recommendSwitchAccount(accounts, healthyQuotas), null);

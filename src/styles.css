@@ -1004,6 +1004,8 @@ button:disabled {
 }
 
 .hero-overview-strip {
+  position: relative;
+  z-index: 2;
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 10px;
@@ -1012,6 +1014,7 @@ button:disabled {
 }
 
 .hero-kpi {
+  position: relative;
   display: grid;
   align-content: start;
   gap: 4px;
@@ -5899,6 +5902,7 @@ button:disabled {
 }
 
 .account-metric-chip {
+  position: relative;
   display: inline-flex;
   align-items: baseline;
   gap: 5px;
@@ -5912,6 +5916,25 @@ button:disabled {
   font-variant-numeric: tabular-nums;
   line-height: var(--leading-tight);
   white-space: nowrap;
+  transition:
+    border-color 140ms ease,
+    background 140ms ease;
+}
+
+.account-metric-chip[data-tooltip] {
+  cursor: help;
+}
+
+.account-metric-chip[data-tooltip]:hover,
+.account-metric-chip[data-tooltip]:focus-visible {
+  border-color: var(--border-strong);
+  background: var(--surface-hover);
+  outline: none;
+}
+
+.account-metric-chip[data-tooltip]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .account-metric-chip strong {
@@ -5924,6 +5947,7 @@ button:disabled {
 }
 
 .account-sparkline {
+  position: relative;
   display: inline-flex;
   align-items: flex-end;
   gap: 3px;
@@ -5962,8 +5986,75 @@ button:disabled {
   background: var(--border);
 }
 
-.account-sparkline-bar.is-today:not(.is-zero) {
+.account-sparkline-bar.is-latest:not(.is-zero) {
   background: var(--accent);
+}
+
+.hero-kpi[data-tooltip]::after,
+.account-metric-chip[data-tooltip]::after,
+.account-sparkline[data-tooltip]::after {
+  position: absolute;
+  z-index: 30;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  width: max-content;
+  max-width: min(268px, 72vw);
+  border: 1px solid var(--panel-border);
+  border-radius: 8px;
+  background: var(--foreground);
+  box-shadow: var(--shadow);
+  padding: 7px 10px;
+  color: var(--card-solid);
+  content: attr(data-tooltip);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-medium);
+  line-height: 1.45;
+  text-align: left;
+  white-space: normal;
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, 4px);
+  transition:
+    opacity 120ms ease,
+    transform 120ms ease;
+}
+
+.account-sparkline[data-tooltip]::after {
+  max-width: min(320px, 78vw);
+}
+
+.hero-kpi[data-tooltip]:hover::after,
+.hero-kpi[data-tooltip]:focus-visible::after,
+.account-metric-chip[data-tooltip]:hover::after,
+.account-metric-chip[data-tooltip]:focus-visible::after,
+.account-sparkline[data-tooltip]:hover::after,
+.account-sparkline[data-tooltip]:focus-visible::after {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+.account-metric-chip[data-tooltip-align]::after,
+.account-sparkline[data-tooltip-align]::after {
+  transform: translateY(4px);
+}
+
+.account-metric-chip[data-tooltip-align="start"]::after,
+.account-sparkline[data-tooltip-align="start"]::after {
+  left: 0;
+  right: auto;
+}
+
+.account-metric-chip[data-tooltip-align="end"]::after,
+.account-sparkline[data-tooltip-align="end"]::after {
+  right: 0;
+  left: auto;
+}
+
+.account-metric-chip[data-tooltip-align]:hover::after,
+.account-metric-chip[data-tooltip-align]:focus-visible::after,
+.account-sparkline[data-tooltip-align]:hover::after,
+.account-sparkline[data-tooltip-align]:focus-visible::after {
+  transform: translateY(0);
 }
 
 .account-meta-time {

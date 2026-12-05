@@ -52,6 +52,7 @@ import {
   remainingQuotaPercent,
   summarizeAccountPool,
   summaryQuotaBucket,
+  yesterdayTokenUsage,
 } from "./quotaView";
 import {
   GuideButton,
@@ -124,16 +125,18 @@ function AccountMiniSparkline({
   t: Translate;
 }) {
   const maxTokens = Math.max(...series.map((item) => item.tokens), 0);
-  const summaryTitle = series
+  const seriesSummary = series
     .map((item) => `${item.date.slice(5)}: ${formatCount(item.tokens, locale)}`)
     .join(" · ");
+  const tooltip = t("accountSparklineTooltip", { series: seriesSummary });
 
   return (
     <button
       type="button"
       className="account-sparkline"
       aria-label={t("accountSparklineLabel")}
-      title={summaryTitle}
+      data-tooltip={tooltip}
+      data-tooltip-align="end"
       onClick={onClick}
     >
       {series.map((item, index) => {
@@ -141,11 +144,11 @@ function AccountMiniSparkline({
           maxTokens > 0 && item.tokens > 0
             ? Math.max(18, Math.round((item.tokens / maxTokens) * 100))
             : 0;
-        const isToday = index === series.length - 1;
+        const isLatest = index === series.length - 1;
         return (
           <span
             key={item.date}
-            className={`account-sparkline-bar${item.tokens === 0 ? " is-zero" : ""}${isToday ? " is-today" : ""}`}
+            className={`account-sparkline-bar${item.tokens === 0 ? " is-zero" : ""}${isLatest ? " is-latest" : ""}`}
             style={ratio > 0 ? { height: `${ratio}%` } : undefined}
             aria-hidden="true"
           />
@@ -359,9 +362,11 @@ export function AccountsPage({
       const usageBuckets = quota?.success
         ? (quota.officialUsage?.dailyUsageBuckets ?? [])
         : [];
-      const todayTokens = usageBuckets.length
-        ? (recentTokenUsage(usageBuckets, 1)?.tokens ?? null)
+      const yesterdayUsage = usageBuckets.length
+        ? yesterdayTokenUsage(usageBuckets)
         : null;
+      const yesterdayTokens = yesterdayUsage?.tokens ?? null;
+      const yesterdayDate = yesterdayUsage?.iso.slice(5) ?? null;
       const sevenDayTokens = usageBuckets.length
         ? (recentTokenUsage(usageBuckets, 7)?.tokens ?? null)
         : null;
@@ -393,7 +398,8 @@ export function AccountsPage({
         level,
         minRemaining,
         recovery,
-        todayTokens,
+        yesterdayTokens,
+        yesterdayDate,
         sevenDayTokens,
         sparkline,
         resetCredits,
@@ -635,6 +641,7 @@ export function AccountsPage({
                 type="button"
                 className="hero-kpi is-interactive"
                 aria-label={t("accountOpenQuotaOverview")}
+                data-tooltip={t("accountOpenAiUsageTooltip")}
                 onClick={onOpenQuota}
               >
                 <span className="hero-kpi-label">
@@ -645,16 +652,21 @@ export function AccountsPage({
                   {formatCount(pool.sevenDays.tokens, locale)}
                 </strong>
                 <small className="hero-kpi-sub">
-                  {pool.today.tokens !== null || pool.thirtyDays.tokens !== null
+                  {pool.yesterday.tokens !== null ||
+                  pool.thirtyDays.tokens !== null
                     ? t("accountPoolUsageDetail", {
-                        today: formatCount(pool.today.tokens, locale),
+                        yesterday: formatCount(pool.yesterday.tokens, locale),
                         thirtyDays: formatCount(pool.thirtyDays.tokens, locale),
                       })
                     : t("noDailyTokenUsage")}
                 </small>
               </button>
             ) : (
-              <div className="hero-kpi">
+              <div
+                className="hero-kpi"
+                data-tooltip={t("accountOpenAiUsageTooltip")}
+                tabIndex={0}
+              >
                 <span className="hero-kpi-label">
                   {t("accountPool7dUsage")}
                 </span>
@@ -662,9 +674,10 @@ export function AccountsPage({
                   {formatCount(pool.sevenDays.tokens, locale)}
                 </strong>
                 <small className="hero-kpi-sub">
-                  {pool.today.tokens !== null || pool.thirtyDays.tokens !== null
+                  {pool.yesterday.tokens !== null ||
+                  pool.thirtyDays.tokens !== null
                     ? t("accountPoolUsageDetail", {
-                        today: formatCount(pool.today.tokens, locale),
+                        yesterday: formatCount(pool.yesterday.tokens, locale),
                         thirtyDays: formatCount(pool.thirtyDays.tokens, locale),
                       })
                     : t("noDailyTokenUsage")}
@@ -888,7 +901,8 @@ export function AccountsPage({
                   quota,
                   planLabel,
                   level,
-                  todayTokens,
+                  yesterdayTokens,
+                  yesterdayDate,
                   sevenDayTokens,
                   sparkline,
                   resetCredits,
@@ -896,6 +910,9 @@ export function AccountsPage({
                   refreshError,
                   refreshing,
                 } = row;
+                const yesterdayTooltip = yesterdayDate
+                  ? t("accountYesterdayTooltip", { date: yesterdayDate })
+                  : t("accountOpenAiUsageTooltip");
                 return (
                   <article
                     className={`account-compact-row${account.active ? " active" : ""}`}
@@ -946,14 +963,28 @@ export function AccountsPage({
 
                     <div className="account-compact-usage">
                       <div className="account-compact-metrics">
-                        {todayTokens !== null && (
-                          <span className="account-metric-chip">
-                            <span>{t("accountTodayLabel")}</span>
-                            <strong>{formatCount(todayTokens, locale)}</strong>
+                        {yesterdayTokens !== null && (
+                          <span
+                            className="account-metric-chip"
+                            data-tooltip={yesterdayTooltip}
+                            data-tooltip-align="start"
+                            aria-label={`${t("accountYesterdayLabel")} ${formatCount(yesterdayTokens, locale)} · ${yesterdayTooltip}`}
+                            tabIndex={0}
+                          >
+                            <span>{t("accountYesterdayLabel")}</span>
+                            <strong>
+                              {formatCount(yesterdayTokens, locale)}
+                            </strong>
                           </span>
                         )}
                         {sevenDayTokens !== null && (
-                          <span className="account-metric-chip">
+                          <span
+                            className="account-metric-chip"
+                            data-tooltip={t("account7dTooltip")}
+                            data-tooltip-align="start"
+                            aria-label={`${t("account7dLabel")} ${formatCount(sevenDayTokens, locale)} · ${t("account7dTooltip")}`}
+                            tabIndex={0}
+                          >
                             <span>{t("account7dLabel")}</span>
                             <strong>
                               {formatCount(sevenDayTokens, locale)}
@@ -981,7 +1012,7 @@ export function AccountsPage({
                             </strong>
                           </span>
                         )}
-                        {todayTokens === null &&
+                        {yesterdayTokens === null &&
                           sevenDayTokens === null &&
                           resetCredits === null && (
                             <span className="account-meta-time">—</span>
@@ -1105,7 +1136,8 @@ export function AccountsPage({
                   quota,
                   planLabel,
                   level,
-                  todayTokens,
+                  yesterdayTokens,
+                  yesterdayDate,
                   sevenDayTokens,
                   sparkline,
                   resetCredits,
@@ -1115,9 +1147,12 @@ export function AccountsPage({
                 } = row;
                 const expanded = expandedQuotaIds.has(account.id);
                 const detailId = `account-quota-${account.id}`;
+                const yesterdayTooltip = yesterdayDate
+                  ? t("accountYesterdayTooltip", { date: yesterdayDate })
+                  : t("accountOpenAiUsageTooltip");
                 const hasMetricsBand =
                   status.supported &&
-                  (todayTokens !== null ||
+                  (yesterdayTokens !== null ||
                     sevenDayTokens !== null ||
                     resetCredits !== null ||
                     sparkline !== null);
@@ -1204,16 +1239,28 @@ export function AccountsPage({
                       {hasMetricsBand && (
                         <div className="account-metrics-band">
                           <div className="account-metrics-pills">
-                            {todayTokens !== null && (
-                              <span className="account-metric-chip">
-                                <span>{t("accountTodayLabel")}</span>
+                            {yesterdayTokens !== null && (
+                              <span
+                                className="account-metric-chip"
+                                data-tooltip={yesterdayTooltip}
+                                data-tooltip-align="start"
+                                aria-label={`${t("accountYesterdayLabel")} ${formatCount(yesterdayTokens, locale)} · ${yesterdayTooltip}`}
+                                tabIndex={0}
+                              >
+                                <span>{t("accountYesterdayLabel")}</span>
                                 <strong>
-                                  {formatCount(todayTokens, locale)}
+                                  {formatCount(yesterdayTokens, locale)}
                                 </strong>
                               </span>
                             )}
                             {sevenDayTokens !== null && (
-                              <span className="account-metric-chip">
+                              <span
+                                className="account-metric-chip"
+                                data-tooltip={t("account7dTooltip")}
+                                data-tooltip-align="start"
+                                aria-label={`${t("account7dLabel")} ${formatCount(sevenDayTokens, locale)} · ${t("account7dTooltip")}`}
+                                tabIndex={0}
+                              >
                                 <span>{t("account7dLabel")}</span>
                                 <strong>
                                   {formatCount(sevenDayTokens, locale)}

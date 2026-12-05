@@ -314,6 +314,16 @@ export const recentTokenUsage = (
   return days.size ? { end, start, tokens } : null;
 };
 
+export const yesterdayTokenUsage = (buckets: AccountUsageDailyBucket[]) => {
+  const days = normalizeDailyUsage(buckets);
+  if (!days.size) return null;
+  const date = new Date();
+  date.setUTCHours(0, 0, 0, 0);
+  date.setUTCDate(date.getUTCDate() - 1);
+  const iso = date.toISOString().slice(0, 10);
+  return { date, iso, tokens: days.get(iso) ?? 0 };
+};
+
 export const recentDailySeries = (
   buckets: AccountUsageDailyBucket[],
   dayCount: number,
@@ -322,6 +332,11 @@ export const recentDailySeries = (
   if (!days.size || dayCount <= 0) return null;
   const end = new Date();
   end.setUTCHours(0, 0, 0, 0);
+  const todayIso = end.toISOString().slice(0, 10);
+  // OpenAI 账号每日用量按 UTC 异步汇总，当日分桶未出数时截止到 UTC 昨日，避免最右侧柱子常驻为空。
+  if ((days.get(todayIso) ?? 0) === 0) {
+    end.setUTCDate(end.getUTCDate() - 1);
+  }
   const series: { date: string; tokens: number }[] = [];
   for (let offset = dayCount - 1; offset >= 0; offset -= 1) {
     const date = new Date(end);
@@ -476,9 +491,9 @@ export const summarizeAccountPool = (
     else if (level === "attention") attentionCount += 1;
     else if (level === "tight") tightCount += 1;
   }
-  const todayValues = successful.flatMap((quota) => {
+  const yesterdayValues = successful.flatMap((quota) => {
     const usage = quota.officialUsage
-      ? recentTokenUsage(quota.officialUsage.dailyUsageBuckets, 1)
+      ? yesterdayTokenUsage(quota.officialUsage.dailyUsageBuckets)
       : null;
     return usage ? [usage.tokens] : [];
   });
@@ -493,11 +508,11 @@ export const summarizeAccountPool = (
     healthyCount,
     attentionCount,
     tightCount,
-    today: {
-      tokens: todayValues.length
-        ? todayValues.reduce((sum, value) => sum + value, 0)
+    yesterday: {
+      tokens: yesterdayValues.length
+        ? yesterdayValues.reduce((sum, value) => sum + value, 0)
         : null,
-      count: todayValues.length,
+      count: yesterdayValues.length,
     },
     earliestCreditExpiry: futureExpiries.length
       ? Math.min(...futureExpiries)
