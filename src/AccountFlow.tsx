@@ -1,15 +1,20 @@
 import {
   ArrowRight,
-  ChevronsDownUp,
-  ChevronsUpDown,
+  ChevronDown,
+  Database,
+  EyeOff,
+  FileCheck2,
+  HardDrive,
+  KeyRound,
   ShieldCheck,
+  Terminal,
 } from "lucide-react";
 import { useState } from "react";
 import { AppStatus } from "./api";
 import { Translate } from "./i18n";
 import { SceneCat } from "./SceneCat";
 
-const FLOW_EXPANDED_STORAGE_KEY = "codex-auth-switch-account-flow-expanded-v2";
+const FLOW_EXPANDED_STORAGE_KEY = "codex-auth-switch-account-flow-expanded-v3";
 let sessionFlowExpanded: boolean | undefined;
 
 function readFlowExpanded(defaultExpanded: boolean) {
@@ -34,9 +39,17 @@ function saveFlowExpanded(expanded: boolean) {
   }
 }
 
+const fileNameOf = (path: string | undefined, fallback: string) => {
+  if (!path) return fallback;
+  const parts = path.split(/[\\/]/).filter(Boolean);
+  return parts.at(-1) ?? fallback;
+};
+
 type AccountFlowProps = {
   activeLabel: string | null;
+  autoRestart?: boolean;
   defaultExpanded?: boolean;
+  privateMode?: boolean;
   status: AppStatus | null;
   t: Translate;
 };
@@ -114,36 +127,91 @@ function FlowConnector({ label }: { label: string }) {
 
 export function AccountFlow({
   activeLabel,
+  autoRestart = false,
   defaultExpanded = false,
+  privateMode = false,
   status,
   t,
 }: AccountFlowProps) {
   const [expanded, setExpanded] = useState(() =>
     readFlowExpanded(defaultExpanded),
   );
+  const [activeStep, setActiveStep] = useState<0 | 1 | 2>(0);
+  const [interacted, setInteracted] = useState(false);
   const toggleLabel = t(expanded ? "flowCollapse" : "flowExpand");
   const toggleExpanded = () => {
     const next = !expanded;
     setExpanded(next);
     saveFlowExpanded(next);
   };
+  const selectStep = (step: 0 | 1 | 2) => {
+    setActiveStep(step);
+    setInteracted(true);
+  };
+
+  const accountCount = status?.accounts.length ?? 0;
+  const vaultFile = fileNameOf(status?.vaultPath, "accounts.v1.json");
+  const codexDir = fileNameOf(status?.codexHome, ".codex");
+  const storageSupported = status ? status.supported : true;
+  const storageBadge = !status
+    ? t("flowLocalOnly")
+    : status.supported
+      ? t("flowBadgeFileStorage")
+      : t("flowBadgeStorageUnsupported", { mode: status.storageMode });
+
   const steps = [
     {
-      index: "1",
-      title: t("flowSavedAccounts"),
-      detail:
-        activeLabel ??
-        t("flowSavedDetail", { count: status?.accounts.length ?? 0 }),
+      index: "01",
+      icon: Database,
+      title: t("flowStepVaultTitle"),
+      detail: activeLabel
+        ? t("flowStepVaultActive", { count: accountCount, active: activeLabel })
+        : t("flowSavedDetail", { count: accountCount }),
+      code: vaultFile,
+      codeTitle: !privateMode ? status?.vaultPath : undefined,
+      caption: t("flowStepVaultCaption"),
+      connector: t("flowConnectorVerify"),
     },
     {
-      index: "2",
+      index: "02",
+      icon: FileCheck2,
       title: t("flowAtomicReplace"),
-      code: "auth.json",
+      detail: t("flowAuthFileDetail"),
+      code: `${codexDir}/auth.json`,
+      codeTitle:
+        !privateMode && status?.codexHome
+          ? `${status.codexHome}/auth.json`
+          : undefined,
+      caption: t("flowStepAtomicCaption"),
+      connector: t("flowConnectorApply"),
     },
     {
-      index: "3",
-      title: "Codex",
-      detail: t("flowNextRequest"),
+      index: "03",
+      icon: Terminal,
+      title: t("flowStepCodexTitle"),
+      detail: t(autoRestart ? "flowAutoRestartReady" : "flowNextRequest"),
+      badge: t(autoRestart ? "flowBadgeAutoRestart" : "flowBadgeManualRestart"),
+      badgePositive: autoRestart,
+      caption: t("flowStepCodexCaption"),
+      connector: null,
+    },
+  ];
+
+  const guarantees = [
+    {
+      icon: HardDrive,
+      title: t("flowGuaranteeLocalTitle"),
+      detail: t("flowGuaranteeLocalDetail"),
+    },
+    {
+      icon: EyeOff,
+      title: t("flowGuaranteeNoProxyTitle"),
+      detail: t("flowGuaranteeNoProxyDetail"),
+    },
+    {
+      icon: KeyRound,
+      title: t("flowGuaranteeIsolatedTitle"),
+      detail: t("flowGuaranteeIsolatedDetail"),
     },
   ];
 
@@ -152,32 +220,53 @@ export function AccountFlow({
       className={`account-flow-section${expanded ? "" : " is-collapsed"}`}
       aria-labelledby="account-flow-title"
     >
-      <div className="accounts-section-heading account-flow-heading">
-        <div className="account-flow-heading-copy">
-          <h2 id="account-flow-title">{t("flowTitle")}</h2>
-          <p>
-            <ShieldCheck size={14} aria-hidden="true" />
-            {t("flowLocalOnly")}
-          </p>
-        </div>
-        <div className="account-list-toolbar">
-          <button
-            type="button"
-            className="text-button account-toolbar-button"
-            title={toggleLabel}
-            aria-label={toggleLabel}
-            aria-expanded={expanded}
-            aria-controls="account-flow-content"
-            onClick={toggleExpanded}
-          >
-            {expanded ? (
-              <ChevronsDownUp size={18} aria-hidden="true" />
-            ) : (
-              <ChevronsUpDown size={18} aria-hidden="true" />
+      <button
+        type="button"
+        className="account-flow-trigger"
+        aria-expanded={expanded}
+        aria-controls="account-flow-content"
+        aria-label={toggleLabel}
+        onClick={toggleExpanded}
+      >
+        <div className="account-flow-trigger-main">
+          <span className="account-flow-shield" aria-hidden="true">
+            <ShieldCheck size={16} />
+          </span>
+          <div className="account-flow-trigger-copy">
+            <div className="account-flow-title-row">
+              <h2 id="account-flow-title">{t("flowTitle")}</h2>
+              <span
+                className={`account-flow-pill${storageSupported ? "" : " is-warn"}`}
+              >
+                {storageBadge}
+              </span>
+              <span className="account-flow-pill is-secondary">
+                {t(
+                  autoRestart
+                    ? "flowBadgeAutoRestart"
+                    : "flowBadgeManualRestart",
+                )}
+              </span>
+            </div>
+            {!expanded && (
+              <p className="account-flow-summary-line">
+                {t("flowDescription")}
+              </p>
             )}
-          </button>
+          </div>
         </div>
-      </div>
+        <span className="account-flow-trigger-end">
+          {!expanded && (
+            <span className="account-flow-peek" aria-hidden="true">
+              <SceneCat className="account-flow-peek-cat" />
+            </span>
+          )}
+          <span className="account-flow-toggle-label">
+            <span>{t(expanded ? "flowCollapseShort" : "flowExpandShort")}</span>
+            <ChevronDown size={15} aria-hidden="true" />
+          </span>
+        </span>
+      </button>
 
       <div
         id="account-flow-content"
@@ -186,33 +275,151 @@ export function AccountFlow({
       >
         {expanded && (
           <>
-            <ol className="account-flow-simple">
-              {steps.map((step, i) => (
-                <li className="account-flow-simple-item" key={step.index}>
-                  <div className="account-flow-simple-step">
-                    <span className="account-flow-step-num" aria-hidden="true">
-                      {step.index}
-                    </span>
-                    <div className="account-flow-step-text">
-                      <strong>{step.title}</strong>
-                      {step.code ? (
-                        <code>{step.code}</code>
-                      ) : (
-                        <span>{step.detail}</span>
+            <ol className="account-flow-pipeline">
+              {steps.map((step, index) => {
+                const Icon = step.icon;
+                const stepIndex = index as 0 | 1 | 2;
+                const isActive = activeStep === stepIndex;
+                const isReached = activeStep > stepIndex;
+                return (
+                  <li className="account-flow-pipeline-item" key={step.index}>
+                    <div
+                      className={`account-flow-node${isActive ? " is-active" : ""}${isReached ? " is-passed" : ""}`}
+                      aria-current={isActive ? "step" : undefined}
+                      tabIndex={0}
+                      onMouseEnter={() => selectStep(stepIndex)}
+                      onFocus={() => selectStep(stepIndex)}
+                      onClick={() => selectStep(stepIndex)}
+                    >
+                      <div className="account-flow-node-top">
+                        <span
+                          className="account-flow-node-icon"
+                          aria-hidden="true"
+                        >
+                          <Icon size={16} />
+                        </span>
+                        <span className="account-flow-node-index">
+                          {step.index}
+                        </span>
+                      </div>
+                      <strong className="account-flow-node-title">
+                        {step.title}
+                      </strong>
+                      <span className="account-flow-node-detail">
+                        {step.detail}
+                      </span>
+                      {step.code && (
+                        <code
+                          className="account-flow-node-code"
+                          title={step.codeTitle}
+                        >
+                          {step.code}
+                        </code>
                       )}
+                      {step.badge && (
+                        <span
+                          className={`account-flow-node-badge${step.badgePositive ? " is-positive" : ""}`}
+                        >
+                          {step.badge}
+                        </span>
+                      )}
+                      <p className="account-flow-node-caption">
+                        {step.caption}
+                      </p>
+                    </div>
+                    {step.connector && (
+                      <div
+                        className={`account-flow-link${isReached ? " is-reached" : ""}`}
+                        aria-hidden="true"
+                      >
+                        <span className="account-flow-link-line" />
+                        <span className="account-flow-link-pill">
+                          <span>{step.connector}</span>
+                          <ArrowRight size={12} />
+                        </span>
+                        <span className="account-flow-link-line" />
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+            </ol>
+
+            <div
+              className={`account-flow-courier${interacted ? " is-interacted" : ""}`}
+              data-step={activeStep}
+              aria-hidden="true"
+            >
+              <span className="account-flow-courier-hint">
+                {t("flowRailHoverHint")}
+              </span>
+              <span className="account-flow-courier-rail">
+                <span className="account-flow-courier-progress" />
+              </span>
+              <span
+                className={`account-flow-courier-stop is-start${activeStep >= 0 ? " is-reached" : ""}`}
+                onMouseEnter={() => selectStep(0)}
+                onClick={() => selectStep(0)}
+              />
+              <span
+                className={`account-flow-courier-stop is-mid${activeStep >= 1 ? " is-reached" : ""}`}
+                onMouseEnter={() => selectStep(1)}
+                onClick={() => selectStep(1)}
+              />
+              <span
+                className={`account-flow-courier-stop is-end${activeStep >= 2 ? " is-reached" : ""}`}
+                onMouseEnter={() => selectStep(2)}
+                onClick={() => selectStep(2)}
+              />
+              <span
+                className={`account-flow-courier-label is-start${activeStep === 0 ? " is-active" : ""}`}
+                onMouseEnter={() => selectStep(0)}
+                onClick={() => selectStep(0)}
+              >
+                {t("flowRailStepVault")}
+              </span>
+              <span
+                className={`account-flow-courier-label is-mid${activeStep === 1 ? " is-active" : ""}`}
+                onMouseEnter={() => selectStep(1)}
+                onClick={() => selectStep(1)}
+              >
+                {t("flowRailStepSwap")}
+              </span>
+              <span
+                className={`account-flow-courier-label is-end${activeStep === 2 ? " is-active" : ""}`}
+                onMouseEnter={() => selectStep(2)}
+                onClick={() => selectStep(2)}
+              >
+                {t("flowRailStepReady")}
+              </span>
+              <div className="account-flow-courier-runner">
+                <SceneCat className="account-flow-courier-cat" />
+                <span className="account-flow-courier-badge">
+                  <KeyRound size={11} />
+                </span>
+              </div>
+              <span className="account-flow-courier-done">✓</span>
+            </div>
+
+            <div className="account-flow-guarantees">
+              {guarantees.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <div className="account-flow-guarantee" key={item.title}>
+                    <span
+                      className="account-flow-guarantee-icon"
+                      aria-hidden="true"
+                    >
+                      <Icon size={14} />
+                    </span>
+                    <div className="account-flow-guarantee-copy">
+                      <strong>{item.title}</strong>
+                      <span>{item.detail}</span>
                     </div>
                   </div>
-                  {i < steps.length - 1 && (
-                    <ArrowRight
-                      size={15}
-                      className="account-flow-simple-arrow"
-                      aria-hidden="true"
-                    />
-                  )}
-                </li>
-              ))}
-            </ol>
-            <p className="account-flow-note">{t("flowPrivacyNote")}</p>
+                );
+              })}
+            </div>
           </>
         )}
       </div>

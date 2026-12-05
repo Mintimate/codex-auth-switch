@@ -444,7 +444,7 @@ const previewStatus: AppStatus = {
       id: "account-work-13bd",
       label: "工作账号",
       accountId: "account-work-13bd",
-      email: "work@example.com",
+      email: "codex.workspace.engineering.team@example.com",
       createdAt: 1787529600,
       updatedAt: 1787529600,
       active: false,
@@ -477,6 +477,17 @@ const previewOfficialDailyUsage = Array.from({ length: 35 }, (_, index) => {
   return {
     startDate: date.toISOString().slice(0, 10),
     tokens: previewDailyTotals[index % previewDailyTotals.length] * multiplier,
+  };
+});
+
+const previewWorkOfficialDailyUsage = Array.from({ length: 14 }, (_, index) => {
+  const date = new Date();
+  date.setUTCDate(date.getUTCDate() - (13 - index));
+  const multiplier = index % 4 === 0 ? 120 : 280 + ((index * 89) % 420);
+  return {
+    startDate: date.toISOString().slice(0, 10),
+    tokens:
+      previewDailyTotals[(index + 3) % previewDailyTotals.length] * multiplier,
   };
 });
 
@@ -548,15 +559,26 @@ const previewQuotas: AccountQuota[] = [
       windowMinutes: 300,
       resetsAt: Math.floor(Date.now() / 1000) + 128 * 60,
     },
-    secondary: null,
+    secondary: {
+      usedPercent: 14,
+      windowMinutes: 10080,
+      resetsAt: Math.floor(Date.now() / 1000) + 5 * 24 * 60 * 60,
+    },
     buckets: [],
     resetCredits: {
-      availableCount: 0,
-      expiresAt: [],
+      availableCount: 2,
+      expiresAt: [Math.floor(Date.now() / 1000) + 18 * 24 * 60 * 60],
     },
-    planType: null,
-    officialUsage: null,
-    source: "compatibility",
+    planType: "plus",
+    officialUsage: {
+      lifetimeTokens: 482310900,
+      peakDailyTokens: 96420100,
+      longestRunningTurnSec: 18420,
+      currentStreakDays: 5,
+      longestStreakDays: 9,
+      dailyUsageBuckets: previewWorkOfficialDailyUsage,
+    },
+    source: "appServer",
     success: true,
     error: null,
     queriedAt: Math.floor(Date.now() / 1000),

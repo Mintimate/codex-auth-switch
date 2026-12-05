@@ -765,6 +765,7 @@ function App() {
                   setImportDialog(true);
                 }}
                 onOpenConfig={() => setActiveTab("config")}
+                onOpenQuota={() => setActiveTab("quota")}
                 onLogin={(accountLabel) => openDialog("login", accountLabel)}
                 onRefresh={() => void refresh().then(() => refreshQuotas())}
                 onRemove={(account, accountLabel) =>
