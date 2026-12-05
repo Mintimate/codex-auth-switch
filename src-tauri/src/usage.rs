@@ -296,7 +296,8 @@ struct EventMessagePayload {
     info: Option<Value>,
 }
 
-const USAGE_CACHE_VERSION: u32 = 2;
+// 统计口径变化时提升内部版本，以便在同一路径重建缓存。
+const USAGE_CACHE_VERSION: u32 = 3;
 pub(crate) const USAGE_CACHE_FILE: &str = "usage-cache.v2.json.gz";
 const MAX_CACHE_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_CACHE_DECODED_BYTES: u64 = 64 * 1024 * 1024;
@@ -352,9 +353,67 @@ struct CachedSession {
     offset: u64,
     prefix_hash: u64,
     boundary_hash: u64,
-    previous_total: Option<TokenBreakdown>,
+    previous_total: TokenBreakdown,
+    #[serde(default)]
+    has_cumulative_total: bool,
     provider_id: Option<String>,
     events: Vec<CachedUsageEvent>,
+}
+
+impl CachedSession {
+    fn usage_delta(&mut self, info: &Value) -> Option<TokenBreakdown> {
+        let last_value = &info["last_token_usage"];
+        let last_total = token_total(last_value);
+        let cumulative = &info["total_token_usage"];
+        let Some(total) = token_total(cumulative) else {
+            // 旧日志只有单次用量。推进基线，避免下一条累计快照再次包含这一笔。
+            if !last_value.is_object() {
+                return None;
+            }
+            let last = token_breakdown(
+                last_value,
+                last_total.unwrap_or(0),
+                TokenBreakdown::default(),
+            );
+            self.previous_total.add(last);
+            return Some(last);
+        };
+
+        let previous = self.previous_total;
+        let first_snapshot = !self.has_cumulative_total;
+        self.has_cumulative_total = true;
+        if total == previous.total_tokens {
+            // 限额通知会重发上次用量，压缩后也可能在 last 中写入上下文估算值。
+            // 快照若补全了已有用量的明细，只更新之后求差所用的基线。
+            let snapshot = token_breakdown(cumulative, total, previous);
+            self.previous_total.add(snapshot.saturating_sub(previous));
+            // 保留日志中明确报告的首条零用量记录。
+            return (first_snapshot && total == 0 && last_total.unwrap_or(0) == 0)
+                .then_some(snapshot);
+        }
+        if total < previous.total_tokens {
+            // 累计回退时从新基线继续统计。
+            self.previous_total = token_breakdown(cumulative, total, TokenBreakdown::default());
+            return None;
+        }
+
+        let growth = total - previous.total_tokens;
+        // 首个累计快照可能包含父会话用量。其后只用吻合增量的 last 补齐缺失明细。
+        let last = last_total
+            .filter(|&tokens| tokens == growth || (first_snapshot && tokens < growth))
+            .map(|tokens| token_breakdown(last_value, tokens, TokenBreakdown::default()));
+        let mut fallback = previous;
+        if let Some(usage) = last {
+            fallback.add(usage);
+        }
+        self.previous_total = token_breakdown(cumulative, total, fallback);
+        let delta = self.previous_total.saturating_sub(previous);
+        match last {
+            Some(usage) if usage.total_tokens < growth => Some(usage),
+            Some(_) => Some(token_breakdown(last_value, growth, delta)),
+            None => Some(delta),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -451,7 +510,8 @@ impl UsageCache {
                 offset: 0,
                 prefix_hash: 0,
                 boundary_hash: 0,
-                previous_total: None,
+                previous_total: TokenBreakdown::default(),
+                has_cumulative_total: false,
                 provider_id: None,
                 events: Vec::new(),
             }
@@ -492,25 +552,10 @@ impl UsageCache {
             let Some(info) = payload.info.as_ref().filter(|info| info.is_object()) else {
                 continue;
             };
-            let current_total = info
-                .get("total_token_usage")
-                .and_then(parse_token_breakdown);
-            let delta = info
-                .get("last_token_usage")
-                .and_then(parse_token_breakdown)
-                .or_else(|| {
-                    current_total.map(|current| {
-                        cached
-                            .previous_total
-                            .map_or(current, |previous| current.saturating_sub(previous))
-                    })
-                });
-            if let Some(total) = current_total {
-                cached.previous_total = Some(total);
-            }
-            if let (Some(tokens), Some((_, timestamp))) =
-                (delta, event.timestamp.as_deref().and_then(parse_event_time))
-            {
+            if let (Some(tokens), Some((_, timestamp))) = (
+                cached.usage_delta(info),
+                event.timestamp.as_deref().and_then(parse_event_time),
+            ) {
                 cached.events.push(CachedUsageEvent { timestamp, tokens });
             }
         }
@@ -917,28 +962,33 @@ pub(crate) fn provider_label(kind: ModelProviderKind) -> &'static str {
     }
 }
 
-fn parse_token_breakdown(value: &Value) -> Option<TokenBreakdown> {
-    if !value.is_object() {
-        return None;
+fn token_total(value: &Value) -> Option<u64> {
+    if let Some(total) = value.get("total_tokens").and_then(Value::as_u64) {
+        return Some(total);
     }
-    let input_tokens = number(value, "input_tokens");
-    let output_tokens = number(value, "output_tokens");
-    Some(TokenBreakdown {
-        input_tokens,
-        cached_input_tokens: number(value, "cached_input_tokens")
-            .max(number(value, "cache_read_input_tokens")),
-        cache_write_input_tokens: number(value, "cache_write_input_tokens"),
-        output_tokens,
-        reasoning_output_tokens: number(value, "reasoning_output_tokens"),
-        total_tokens: value
-            .get("total_tokens")
-            .and_then(Value::as_u64)
-            .unwrap_or_else(|| input_tokens.saturating_add(output_tokens)),
+    let input_tokens = value.get("input_tokens").and_then(Value::as_u64);
+    let output_tokens = value.get("output_tokens").and_then(Value::as_u64);
+    (input_tokens.is_some() || output_tokens.is_some()).then(|| {
+        input_tokens
+            .unwrap_or(0)
+            .saturating_add(output_tokens.unwrap_or(0))
     })
 }
 
-fn number(value: &Value, key: &str) -> u64 {
-    value.get(key).and_then(Value::as_u64).unwrap_or(0)
+fn token_breakdown(value: &Value, total_tokens: u64, fallback: TokenBreakdown) -> TokenBreakdown {
+    let count = |key: &str| value.get(key).and_then(Value::as_u64);
+    TokenBreakdown {
+        input_tokens: count("input_tokens").unwrap_or(fallback.input_tokens),
+        cached_input_tokens: count("cached_input_tokens")
+            .max(count("cache_read_input_tokens"))
+            .unwrap_or(fallback.cached_input_tokens),
+        cache_write_input_tokens: count("cache_write_input_tokens")
+            .unwrap_or(fallback.cache_write_input_tokens),
+        output_tokens: count("output_tokens").unwrap_or(fallback.output_tokens),
+        reasoning_output_tokens: count("reasoning_output_tokens")
+            .unwrap_or(fallback.reasoning_output_tokens),
+        total_tokens,
+    }
 }
 
 fn parse_event_time(timestamp: &str) -> Option<(NaiveDate, u64)> {
@@ -1165,6 +1215,61 @@ mod tests {
     }
 
     #[test]
+    fn rebuilds_v2_cache_with_duplicate_usage_for_unchanged_session() {
+        let root = TempDir::new().unwrap();
+        let sessions = root.path().join("sessions");
+        fs::create_dir(&sessions).unwrap();
+        let path = sessions.join("session.jsonl");
+        let mut file = File::create(&path).unwrap();
+        let timestamp = Local::now().to_rfc3339();
+        let info = json!({
+            "last_token_usage": {"total_tokens": 120},
+            "total_token_usage": {"total_tokens": 120}
+        });
+        write_event(&mut file, &timestamp, info.clone());
+        write_event(&mut file, &timestamp, info);
+        drop(file);
+
+        let mut scan = UsageCache::default();
+        scan.update_file(&path).unwrap();
+        let session = &scan.files[&path];
+        let first = session.events[0];
+        // 按 v2 的磁盘字段构造缓存，保留有效文件戳和当时重复计入的事件。
+        let old_cache = json!({
+            "version": 2,
+            "codex_home": root.path(),
+            "files": { (path.to_str().unwrap()): {
+                "stamp": session.stamp,
+                "offset": session.offset,
+                "prefix_hash": session.prefix_hash,
+                "boundary_hash": session.boundary_hash,
+                "previous_total": session.previous_total,
+                "provider_id": null,
+                "events": [first, first]
+            }}
+        });
+        let cache_path = root.path().join(USAGE_CACHE_FILE);
+        let mut encoder = GzEncoder::new(File::create(&cache_path).unwrap(), Compression::fast());
+        serde_json::to_writer(&mut encoder, &old_cache).unwrap();
+        encoder.finish().unwrap();
+        let mut decoded: UsageCache = serde_json::from_value(old_cache).unwrap();
+        assert_eq!(decoded.update_file(&path).unwrap(), CacheRead::Reused);
+
+        let stats = scan_local_usage_cached(
+            root.path(),
+            &cache_path,
+            &[],
+            &[],
+            &ProviderCatalog::default(),
+        );
+        assert_eq!(stats.thirty_days.total_tokens, 120);
+        let rebuilt: UsageCache =
+            serde_json::from_reader(GzDecoder::new(File::open(&cache_path).unwrap())).unwrap();
+        assert_eq!(rebuilt.version, USAGE_CACHE_VERSION);
+        assert_eq!(rebuilt.files[&path].events.len(), 1);
+    }
+
+    #[test]
     fn cached_counts_are_reaggregated_for_new_account_history_and_date() {
         let root = TempDir::new().unwrap();
         let path = root.path().join("session.jsonl");
@@ -1357,7 +1462,7 @@ mod tests {
     }
 
     #[test]
-    fn falls_back_to_cumulative_deltas_and_keeps_old_events_unassigned() {
+    fn counts_cumulative_deltas_and_keeps_old_events_unassigned() {
         let root = TempDir::new().unwrap();
         let sessions = root.path().join("sessions/2026/08/23");
         fs::create_dir_all(&sessions).unwrap();
@@ -1545,5 +1650,171 @@ mod tests {
         }
         table.insert("model_providers".to_string(), toml::Value::Table(providers));
         ProviderCatalog::from_config(&table)
+    }
+
+    #[test]
+    fn ignores_replayed_usage_and_context_estimate_across_cache_appends() {
+        let root = TempDir::new().unwrap();
+        let sessions = root.path().join("sessions");
+        fs::create_dir(&sessions).unwrap();
+        let mut file = File::create(sessions.join("session.jsonl")).unwrap();
+        let cache_path = root.path().join("app").join(USAGE_CACHE_FILE);
+        let scan = || {
+            scan_local_usage_cached(
+                root.path(),
+                &cache_path,
+                &[],
+                &[],
+                &ProviderCatalog::default(),
+            )
+        };
+        let start = Local::now() - chrono::Duration::seconds(3);
+        let first = json!({
+            "input_tokens": 100, "cached_input_tokens": 30,
+            "output_tokens": 20, "reasoning_output_tokens": 5, "total_tokens": 120
+        });
+        let estimate = json!({"total_tokens": 900});
+        // 正常用量、限额刷新重发的上一次用量、压缩后的上下文估算。
+        for (index, last) in [&first, &first, &estimate].into_iter().enumerate() {
+            let stamp = start + chrono::Duration::seconds(index as i64);
+            write_event(
+                &mut file,
+                &stamp.to_rfc3339(),
+                json!({
+                    "total_token_usage": first,
+                    "last_token_usage": last
+                }),
+            );
+            let stats = scan();
+            assert_eq!(stats.events_count, 1);
+            assert_eq!(
+                stats.thirty_days,
+                TokenBreakdown {
+                    input_tokens: 100,
+                    cached_input_tokens: 30,
+                    output_tokens: 20,
+                    reasoning_output_tokens: 5,
+                    total_tokens: 120,
+                    ..Default::default()
+                }
+            );
+        }
+
+        let stamp = start + chrono::Duration::seconds(3);
+        write_event(
+            &mut file,
+            &stamp.to_rfc3339(),
+            json!({
+                "total_token_usage": {
+                    "input_tokens": 140, "cached_input_tokens": 40,
+                    "output_tokens": 30, "reasoning_output_tokens": 7, "total_tokens": 170
+                },
+                "last_token_usage": {"total_tokens": 50}
+            }),
+        );
+        let stats = scan();
+        assert_eq!(stats.events_count, 2);
+        assert_eq!(
+            stats.thirty_days,
+            TokenBreakdown {
+                input_tokens: 140,
+                cached_input_tokens: 40,
+                output_tokens: 30,
+                reasoning_output_tokens: 7,
+                total_tokens: 170,
+                ..Default::default()
+            }
+        );
+    }
+
+    #[test]
+    fn counts_equal_last_usage_events_in_logs_without_cumulative_usage() {
+        let root = TempDir::new().unwrap();
+        let sessions = root.path().join("sessions");
+        fs::create_dir(&sessions).unwrap();
+        let mut file = File::create(sessions.join("session.jsonl")).unwrap();
+        let stamp = Local::now();
+        let info = json!({"last_token_usage": {"input_tokens": 40, "output_tokens": 10, "total_tokens": 50}});
+        write_event(&mut file, &stamp.to_rfc3339(), info.clone());
+        write_event(&mut file, &stamp.to_rfc3339(), info);
+
+        let stats = scan_local_usage_for_date(
+            root.path(),
+            &[],
+            &[],
+            &ProviderCatalog::default(),
+            stamp.date_naive(),
+        );
+        assert_eq!(stats.events_count, 2);
+        assert_eq!(stats.today.input_tokens, 80);
+        assert_eq!(stats.today.output_tokens, 20);
+        assert_eq!(stats.today.total_tokens, 100);
+    }
+
+    #[test]
+    fn resumes_cumulative_deltas_after_legacy_events_and_counter_resets() {
+        let root = TempDir::new().unwrap();
+        let sessions = root.path().join("sessions");
+        fs::create_dir(&sessions).unwrap();
+        let mut file = File::create(sessions.join("session.jsonl")).unwrap();
+        let stamp = Local::now();
+        for info in [
+            json!({"total_token_usage": {"total_tokens": 120}}),
+            json!({"last_token_usage": {"total_tokens": 20}, "total_token_usage": {}}),
+            json!({"total_token_usage": {"total_tokens": 150}}),
+            json!({"total_token_usage": {"total_tokens": 0}, "last_token_usage": {"total_tokens": 900}}),
+            json!({"total_token_usage": {"total_tokens": 25}}),
+        ] {
+            write_event(&mut file, &stamp.to_rfc3339(), info);
+        }
+        let stats = scan_local_usage_for_date(
+            root.path(),
+            &[],
+            &[],
+            &ProviderCatalog::default(),
+            stamp.date_naive(),
+        );
+        assert_eq!(stats.today.total_tokens, 175);
+        assert_eq!(stats.events_count, 4);
+    }
+
+    #[test]
+    fn counts_local_deltas_when_legacy_usage_precedes_inherited_and_sparse_totals() {
+        let root = TempDir::new().unwrap();
+        let sessions = root.path().join("sessions");
+        fs::create_dir(&sessions).unwrap();
+        let mut file = File::create(sessions.join("session.jsonl")).unwrap();
+        let stamp = Local::now().to_rfc3339();
+        let cache = root.path().join("app").join(USAGE_CACHE_FILE);
+        let tokens = |input: u64, output: u64| {
+            json!({
+                "input_tokens": input, "output_tokens": output, "total_tokens": input + output
+            })
+        };
+        let events = [
+            (json!({"last_token_usage": tokens(15, 5)}), (15, 5, 20)),
+            (
+                json!({"last_token_usage": tokens(80, 20), "total_token_usage": tokens(900, 200)}),
+                (95, 25, 120),
+            ),
+            (
+                json!({"last_token_usage": tokens(30, 10), "total_token_usage": {"total_tokens": 1140}}),
+                (125, 35, 160),
+            ),
+            (
+                json!({"total_token_usage": tokens(950, 220)}),
+                (145, 45, 190),
+            ),
+        ];
+        for (info, expected) in events {
+            write_event(&mut file, &stamp, info);
+            let usage =
+                scan_local_usage_cached(root.path(), &cache, &[], &[], &ProviderCatalog::default())
+                    .thirty_days;
+            assert_eq!(
+                (usage.input_tokens, usage.output_tokens, usage.total_tokens),
+                expected
+            );
+        }
     }
 }
