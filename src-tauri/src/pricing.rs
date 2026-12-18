@@ -281,11 +281,13 @@ mod tests {
             let fetched = get_prices(root.path(), true).await.unwrap();
             assert_eq!(fetched.source, "live");
             assert!(fetched.warning.is_none());
-            assert!(fetched
-                .snapshot
-                .prices
-                .iter()
-                .any(|price| price.model == "gpt-5.3-codex"));
+            for model in ["gpt-6.3-astra", "gpt-5.3-codex"] {
+                assert!(fetched
+                    .snapshot
+                    .prices
+                    .iter()
+                    .any(|price| price.model == model));
+            }
             let cached = get_prices(root.path(), false).await.unwrap();
             assert_eq!(cached.source, "cache");
             assert_eq!(cached.snapshot.updated_at, fetched.snapshot.updated_at);
@@ -335,13 +337,14 @@ mod tests {
                 price.output,
             )
         };
+        assert_eq!(rates("gpt-6.3-astra"), (8.0, Some(0.4), Some(10.0), 40.0));
         assert_eq!(rates("gpt-6.2-astra"), (8.0, Some(0.4), Some(10.0), 40.0));
         assert_eq!(rates("gpt-6.2-sol"), (2.0, Some(0.1), Some(2.5), 10.0));
         assert_eq!(rates("gpt-5.5"), (5.0, Some(0.5), None, 30.0));
         assert_eq!(rates("gpt-5.4-mini"), (0.75, Some(0.075), None, 4.5));
         assert_eq!(rates("gpt-5.2-pro"), (21.0, None, None, 168.0));
         assert_eq!(rates("gpt-5.3-codex"), (1.75, Some(0.175), None, 14.0));
-        assert_eq!(prices.len(), 7);
+        assert_eq!(prices.len(), 8);
 
         assert!(parse_prices(&markdown.replace("Short context 30m write", "New column")).is_err());
         assert!(parse_prices(&markdown.replace("$0.75 | $4.50", "$0.75 | bad")).is_err());
@@ -383,7 +386,7 @@ mod tests {
             let root = tempfile::tempdir().unwrap();
             let path = root.path().join(CACHE_FILE);
             let bundled = get_prices(root.path(), false).await.unwrap().snapshot;
-            let new_models = ["gpt-6.2-astra", "gpt-6.2-sol"];
+            let new_models = ["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol"];
             let mut cached = bundled.clone();
             cached.updated_at -= 1;
             cached
