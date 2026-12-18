@@ -1,5 +1,7 @@
 import type { ModelPrice } from "./api";
 
+export const DEFAULT_REFERENCE_MODEL = "gpt-6.3-astra";
+
 // 账号每日用量只有总数。模型、输入和缓存占比均为假设，不能伪称实际用量拆分。
 export function estimateQuotaCost(
   totalTokens: number | null,

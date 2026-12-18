@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { compareQuotaCosts, estimateQuotaCost } from "../src/quotaCost.ts";
+import pricing from "../src/pricing-snapshot.json" with { type: "json" };
+import {
+  compareQuotaCosts,
+  DEFAULT_REFERENCE_MODEL,
+  estimateQuotaCost,
+} from "../src/quotaCost.ts";
 import { summarizeQuotas } from "../src/quotaView.ts";
 
 const price = {
@@ -25,6 +30,25 @@ const quota = (accountId, total, overrides = {}) => ({
           ],
         },
   ...overrides,
+});
+
+test("Astra 6.3 is the default and matches Astra 6.2 at standard short-context rates", () => {
+  const reference = pricing.prices.find(
+    (p) => p.model === DEFAULT_REFERENCE_MODEL,
+  );
+  const previous = pricing.prices.find((p) => p.model === "gpt-6.2-astra");
+  assert.deepEqual(reference, {
+    model: "gpt-6.3-astra",
+    input: 8,
+    cachedInput: 0.4,
+    cacheWrite: 10,
+    output: 40,
+  });
+  const result = compareQuotaCosts(1_000_000, 99, reference, previous, 90);
+  assert.equal(result.reference.noCache, 8.32);
+  assert.equal(result.reference.withCache, 1.5484);
+  assert.deepEqual(result.withCache, { amount: 0, percent: 0 });
+  assert.deepEqual(result.noCache, { amount: 0, percent: 0 });
 });
 
 test("account total is split only by the explicit assumed input ratio", () => {

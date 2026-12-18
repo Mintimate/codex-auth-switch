@@ -21,9 +21,12 @@ import type {
 } from "./api";
 import { QuotaUsageNotice } from "./QuotaUsageNotice";
 import type { Locale, Translate } from "./i18n";
+import { DEFAULT_REFERENCE_MODEL } from "./quotaCost";
 import { QuotaCostPeriod } from "./QuotaCostPeriod";
 import { GuideSpotlight } from "./PageGuide";
 import { summarizeQuotas } from "./quotaView";
+
+const modelOrder = new Intl.Collator("en", { numeric: true });
 
 const periods = [
   { key: "sevenDays", labelKey: "last7Days", days: 7 },
@@ -182,7 +185,7 @@ export function QuotaCostPanel({
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [compareOpen, setCompareOpen] = useState(false);
   const [profileId, setProfileId] = useState("");
-  const [model, setModel] = useState("");
+  const [model, setModel] = useState(DEFAULT_REFERENCE_MODEL);
   const [comparisonModel, setComparisonModel] = useState("");
   const [inputPercent, setInputPercent] = useState<number>(
     taskPresets[0].input,
@@ -209,7 +212,7 @@ export function QuotaCostPanel({
   );
   const prices = pricing?.prices ?? [];
   const sortedPrices = [...prices].sort((a, b) =>
-    a.model.localeCompare(b.model),
+    modelOrder.compare(b.model, a.model),
   );
   const selectedPrice = prices.find((price) => price.model === model);
   const comparisonPrice = prices.find(
