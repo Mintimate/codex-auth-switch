@@ -720,6 +720,19 @@ button:disabled {
   margin-top: auto;
 }
 
+.sidebar-version {
+  align-self: flex-end;
+  margin-inline-start: auto;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-regular);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--leading-tight);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .content-grid,
 .loading-card {
   width: min(100%, var(--content-max));

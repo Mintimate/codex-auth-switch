@@ -1,3 +1,4 @@
+import packageMetadata from "../package.json";
 import type { AppTab } from "./appTypes";
 import { BrandIcon } from "./BrandIcon";
 import { ExternalLink } from "./ExternalLink";
@@ -5,6 +6,7 @@ import type { Translate } from "./i18n";
 import { PROJECT_LINKS } from "./projectLinks";
 import { isPublicDemo } from "./runtime";
 
+const APP_VERSION = `v${packageMetadata.version}`;
 const APP_TABS: AppTab[] = [
   "accounts",
   "config",
@@ -171,10 +173,20 @@ export function AppSidebar({
             className={`${activeTab === tab ? "active" : ""}${tab === "labs" ? " labs-tab" : ""}`}
             aria-selected={activeTab === tab}
             aria-controls={`${tab}-panel`}
+            title={
+              tab === "settings"
+                ? `${t("currentVersion")} ${APP_VERSION}`
+                : undefined
+            }
             onClick={() => onTabChange(tab)}
           >
             <TabIcon tab={tab} />
             <span>{tabLabel(tab, t)}</span>
+            {tab === "settings" && (
+              <small className="sidebar-version" aria-hidden="true">
+                {APP_VERSION}
+              </small>
+            )}
           </button>
         ))}
       </nav>
