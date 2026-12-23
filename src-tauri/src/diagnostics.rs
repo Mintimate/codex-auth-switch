@@ -191,7 +191,7 @@ fn inspect_live_auth(path: &Path) -> LiveAuthInspection {
     match validate_chatgpt_auth(&auth) {
         Ok(identity) => LiveAuthInspection {
             check: DiagnosticCheck::new("liveAuth", "ready", DiagnosticLevel::Pass),
-            account_id: Some(identity.account_id),
+            account_id: Some(identity.member_key),
         },
         Err(_) => LiveAuthInspection {
             check: DiagnosticCheck::new("liveAuth", "invalid", DiagnosticLevel::Error),
@@ -251,11 +251,11 @@ fn inspect_vault(path: &Path) -> VaultInspection {
         let structurally_valid = !profile.id.trim().is_empty()
             && !profile.label.trim().is_empty()
             && !profile.account_id.trim().is_empty()
-            && profile_ids.insert(profile.id.clone())
-            && account_ids.insert(profile.account_id.clone());
-        let identity_matches = identity
-            .as_ref()
-            .is_some_and(|identity| identity.account_id == profile.account_id);
+            && profile_ids.insert(profile.id.clone());
+        let identity_matches = identity.as_ref().is_some_and(|identity| {
+            identity.account_id == profile.account_id
+                && account_ids.insert(identity.member_key.clone())
+        });
         if !structurally_valid || !identity_matches {
             invalid_profiles = invalid_profiles.saturating_add(1);
         }
@@ -271,7 +271,19 @@ fn inspect_vault(path: &Path) -> VaultInspection {
             .with_count(vault.profiles.len())
     };
 
-    let activation_check = inspect_activations(&vault.activations, &account_ids);
+    // Legacy history used workspace IDs. Only accept that alias when it is unambiguous.
+    for p in &vault.profiles {
+        if vault
+            .profiles
+            .iter()
+            .filter(|item| item.account_id == p.account_id)
+            .count()
+            == 1
+        {
+            profile_ids.insert(p.account_id.clone());
+        }
+    }
+    let activation_check = inspect_activations(&vault.activations, &profile_ids);
     VaultInspection {
         vault_check,
         activation_check,
