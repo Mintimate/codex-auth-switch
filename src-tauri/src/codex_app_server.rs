@@ -1,5 +1,6 @@
 use crate::diagnostic_log::{Operation, Outcome, Trace};
 use crate::proxy;
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use reqwest::StatusCode;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -18,7 +19,43 @@ use tokio::{
     time::timeout,
 };
 
+const AUTH_STATUS_ID: u64 = 4;
+const MAX_REFRESH_LEAD_SECONDS: i64 = 24 * 60 * 60;
 const QUERY_TIMEOUT: Duration = Duration::from_secs(30);
+
+// 到期时间仅用于刷新调度，身份验证由服务端完成。
+fn refresh_deadline(auth: &Value) -> Option<i64> {
+    let tokens = auth.get("tokens")?;
+    if tokens.get("refresh_token")?.as_str()?.trim().is_empty() {
+        return None;
+    }
+    let token = tokens.get("access_token")?.as_str()?;
+    let claims: Value =
+        serde_json::from_slice(&URL_SAFE_NO_PAD.decode(token.split('.').nth(1)?).ok()?).ok()?;
+    let exp = claims.get("exp")?.as_i64()?;
+    // 长期凭据最多提前一天，短期凭据仅在最后 10% 的有效期内续期。
+    // 缺少签发时间时只在过期后尝试，避免每次查询都轮换短期凭据。
+    let lead = match claims.get("iat") {
+        Some(iat) => {
+            let lifetime = exp.checked_sub(iat.as_i64()?)?;
+            if lifetime <= 0 {
+                return None;
+            }
+            (lifetime / 10).min(MAX_REFRESH_LEAD_SECONDS)
+        }
+        None => 0,
+    };
+    exp.checked_sub(lead)
+}
+
+fn auth_status_request() -> Value {
+    json!({"method":"getAuthStatus","id":AUTH_STATUS_ID,"params":{"includeToken":false,"refreshToken":true}})
+}
+
+fn needs_force(original: &Value, current: &Value, now: i64) -> bool {
+    original.get("tokens") == current.get("tokens")
+        && refresh_deadline(current).is_some_and(|t| t <= now)
+}
 
 #[derive(Debug)]
 pub enum AppServerError {
@@ -160,7 +197,7 @@ async fn query_account_inner(auth: &Value) -> AccountQueryOutcome {
         }
     };
     let result = match write_private_json(&temp_home.path().join("auth.json"), auth) {
-        Ok(()) => query_account_in_home(temp_home.path()).await,
+        Ok(()) => query_account_in_home(temp_home.path(), auth).await,
         Err(_) => Err(AppServerError::Unavailable),
     };
     finish_query(temp_home.path(), auth, result)
@@ -177,7 +214,10 @@ fn finish_query(
     }
 }
 
-async fn query_account_in_home(home: &Path) -> Result<AccountSnapshot, AppServerError> {
+async fn query_account_in_home(
+    home: &Path,
+    original: &Value,
+) -> Result<AccountSnapshot, AppServerError> {
     let mut child = spawn_app_server(home)?;
     let mut stdin = child.stdin.take().ok_or(AppServerError::Unavailable)?;
     let stdout = child.stdout.take().ok_or(AppServerError::Unavailable)?;
@@ -215,6 +255,25 @@ async fn query_account_in_home(home: &Path) -> Result<AccountSnapshot, AppServer
             false,
         )
         .await?;
+        // 先让常规读取完成自动轮换。旧版 CLI 不支持额外 RPC 时继续查询额度。
+        if refresh_deadline(original).is_some_and(|t| t <= chrono::Utc::now().timestamp()) {
+            let current = fs::read(home.join("auth.json"))
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+            if current
+                .as_ref()
+                .is_some_and(|auth| needs_force(original, auth, chrono::Utc::now().timestamp()))
+            {
+                request_rpc(
+                    &mut stdin,
+                    &mut lines,
+                    auth_status_request(),
+                    AUTH_STATUS_ID,
+                    true,
+                )
+                .await?;
+            }
+        }
         let rate_limits = request_rpc(
             &mut stdin,
             &mut lines,
@@ -271,8 +330,8 @@ struct RpcResponses {
     usage: Option<Value>,
 }
 
-async fn read_rpc_result(
-    lines: &mut Lines<BufReader<ChildStdout>>,
+async fn read_rpc_result<R: tokio::io::AsyncBufRead + Unpin>(
+    lines: &mut Lines<R>,
     expected_id: u64,
     optional: bool,
     trace: &mut Trace,
@@ -292,19 +351,21 @@ async fn read_rpc_result(
             continue;
         }
         if let Some(error) = message.get("error") {
+            let failure = classify_rpc_error(error);
+            let limited = matches!(failure, AppServerError::RateLimited);
             trace.finish(
-                if matches!(classify_rpc_error(error), AppServerError::RateLimited) {
+                if limited {
                     Outcome::RateLimited
                 } else {
                     Outcome::RpcError
                 },
                 Some(&json!({"error": error})),
             );
-            return if optional {
-                Ok(None)
-            } else {
-                Err(classify_rpc_error(error))
-            };
+            // 续期限流时沿用额度查询的退避策略，不立即走兼容请求。
+            if optional && !(expected_id == AUTH_STATUS_ID && limited) {
+                return Ok(None);
+            }
+            return Err(failure);
         }
         let result = message
             .get("result")
@@ -361,6 +422,7 @@ async fn request_rpc(
         0 => Operation::RpcInitialize,
         1 => Operation::RpcAccount,
         2 => Operation::RpcLimits,
+        AUTH_STATUS_ID => Operation::RpcAuthStatus,
         _ => Operation::RpcUsage,
     });
     let result = async {
@@ -499,6 +561,65 @@ fn read_refreshed_auth(codex_home: &Path, original: &Value) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn optional_renewal_handles_old_cli_and_rate_limits() {
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(async {
+                for code in [-32601, -32602, 429] {
+                    let response = json!({"id":AUTH_STATUS_ID,"error":{"code":code}}).to_string();
+                    let mut lines = response.as_bytes().lines();
+                    let mut trace = Trace::start(Operation::RpcAuthStatus);
+                    let result =
+                        read_rpc_result(&mut lines, AUTH_STATUS_ID, true, &mut trace).await;
+                    if code == 429 {
+                        assert!(matches!(result, Err(AppServerError::RateLimited)));
+                    } else {
+                        assert!(matches!(result, Ok(None)));
+                    }
+                }
+            });
+    }
+
+    #[test]
+    fn renewal_window_respects_lifetime_and_rotation() {
+        let token = |claims: Value| {
+            json!({"tokens":{
+                "access_token":format!("e30.{}.test",URL_SAFE_NO_PAD.encode(claims.to_string())),
+                "refresh_token":"synthetic"
+            }})
+        };
+        let long = token(json!({"iat":1000,"exp":1_001_000}));
+        assert_eq!(refresh_deadline(&long), Some(914_600));
+        let short = token(json!({"iat":1000,"exp":4600}));
+        assert!(!needs_force(&short, &short, 4239));
+        assert!(needs_force(&short, &short, 4240));
+        assert!(!needs_force(&short, &long, 1_001_001));
+        let mut rotated = short.clone();
+        rotated["tokens"]["refresh_token"] = json!("rotated");
+        assert!(!needs_force(&short, &rotated, 4601));
+        assert_eq!(refresh_deadline(&token(json!({"exp":4600}))), Some(4600));
+        assert_eq!(
+            refresh_deadline(&token(json!({"iat":4601,"exp":4600}))),
+            None
+        );
+        assert_eq!(refresh_deadline(&token(json!({}))), None);
+        let mut missing = short.clone();
+        missing["tokens"]["refresh_token"] = json!(" ");
+        assert_eq!(refresh_deadline(&missing), None);
+        assert_eq!(
+            refresh_deadline(
+                &json!({"tokens":{"access_token":"opaque","refresh_token":"synthetic"}})
+            ),
+            None
+        );
+        assert_eq!(
+            auth_status_request()["params"],
+            json!({"includeToken":false,"refreshToken":true})
+        );
+    }
 
     #[test]
     fn executable_candidates_preserve_override_and_path_priority() {
