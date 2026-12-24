@@ -96,6 +96,7 @@ pub enum Outcome {
     InvalidResponse,
     RpcError,
     RateLimited,
+    RenewalUnconfirmed,
     Unavailable,
     Interrupted,
     Unsupported,

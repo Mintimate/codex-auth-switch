@@ -4,6 +4,7 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use reqwest::StatusCode;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     env,
@@ -11,10 +12,11 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
     process::Stdio,
-    time::Duration,
+    sync::{LazyLock, Mutex},
+    time::{Duration, Instant},
 };
 use tokio::{
-    io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines},
+    io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader, Lines},
     process::{Child, ChildStdin, ChildStdout, Command},
     time::timeout,
 };
@@ -22,6 +24,32 @@ use tokio::{
 const AUTH_STATUS_ID: u64 = 4;
 const MAX_REFRESH_LEAD_SECONDS: i64 = 24 * 60 * 60;
 const QUERY_TIMEOUT: Duration = Duration::from_secs(30);
+const RENEWAL_COOLDOWN: Duration = Duration::from_secs(30 * 60);
+
+// 仅限制额外的强制续期。不同工作区成员、重新登录和已轮换的会话互不阻塞。
+// 进程内只保留访问凭据的摘要和尝试时间，不写入日志或账号库。
+#[derive(Default)]
+struct RenewalAttempts(Mutex<HashMap<[u8; 32], Instant>>);
+
+impl RenewalAttempts {
+    fn reserve(&self, auth: &Value, now: Instant) -> bool {
+        let Some(token) = auth.pointer("/tokens/access_token").and_then(Value::as_str) else {
+            return false;
+        };
+        let key = Sha256::digest(token.as_bytes()).into();
+        let mut attempts = self.0.lock().unwrap_or_else(|error| error.into_inner());
+        attempts.retain(|_, started| now.saturating_duration_since(*started) < RENEWAL_COOLDOWN);
+        // 先登记，确保 RPC 超时、CLI 不支持及未轮换时也不会反复发起请求。
+        if let std::collections::hash_map::Entry::Vacant(entry) = attempts.entry(key) {
+            entry.insert(now);
+            true
+        } else {
+            false
+        }
+    }
+}
+
+static RENEWAL_ATTEMPTS: LazyLock<RenewalAttempts> = LazyLock::new(RenewalAttempts::default);
 
 // 到期时间仅用于刷新调度，身份验证由服务端完成。
 fn refresh_deadline(auth: &Value) -> Option<i64> {
@@ -30,8 +58,12 @@ fn refresh_deadline(auth: &Value) -> Option<i64> {
         return None;
     }
     let token = tokens.get("access_token")?.as_str()?;
-    let claims: Value =
-        serde_json::from_slice(&URL_SAFE_NO_PAD.decode(token.split('.').nth(1)?).ok()?).ok()?;
+    let mut parts = token.split('.');
+    let (header, payload, signature) = (parts.next()?, parts.next()?, parts.next()?);
+    if header.is_empty() || signature.is_empty() || parts.next().is_some() {
+        return None;
+    }
+    let claims: Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload).ok()?).ok()?;
     let exp = claims.get("exp")?.as_i64()?;
     // 长期凭据最多提前一天，短期凭据仅在最后 10% 的有效期内续期。
     // 缺少签发时间时只在过期后尝试，避免每次查询都轮换短期凭据。
@@ -255,25 +287,8 @@ async fn query_account_in_home(
             false,
         )
         .await?;
-        // 先让常规读取完成自动轮换。旧版 CLI 不支持额外 RPC 时继续查询额度。
-        if refresh_deadline(original).is_some_and(|t| t <= chrono::Utc::now().timestamp()) {
-            let current = fs::read(home.join("auth.json"))
-                .ok()
-                .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
-            if current
-                .as_ref()
-                .is_some_and(|auth| needs_force(original, auth, chrono::Utc::now().timestamp()))
-            {
-                request_rpc(
-                    &mut stdin,
-                    &mut lines,
-                    auth_status_request(),
-                    AUTH_STATUS_ID,
-                    true,
-                )
-                .await?;
-            }
-        }
+        // 常规读取可能已完成轮换；额外续期失败时仍可使用有效凭据查询额度。
+        renew_if_due(&mut stdin, &mut lines, home, original, &RENEWAL_ATTEMPTS).await?;
         let rate_limits = request_rpc(
             &mut stdin,
             &mut lines,
@@ -330,7 +345,60 @@ struct RpcResponses {
     usage: Option<Value>,
 }
 
-async fn read_rpc_result<R: tokio::io::AsyncBufRead + Unpin>(
+fn read_home_auth(home: &Path) -> Option<Value> {
+    let bytes = fs::read(home.join("auth.json")).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+// 部分 CLI 会把续期端点的 429 等失败包装在正常的状态响应中。
+// 只把文件里的实际访问凭据变化视为续期成功，未轮换时不能推断具体错误码。
+async fn renew_if_due<W: AsyncWrite + Unpin, R: AsyncBufRead + Unpin>(
+    stdin: &mut W,
+    lines: &mut Lines<R>,
+    home: &Path,
+    original: &Value,
+    attempts: &RenewalAttempts,
+) -> Result<Option<Outcome>, AppServerError> {
+    let now = chrono::Utc::now().timestamp();
+    if original["auth_mode"] != "chatgpt"
+        || refresh_deadline(original).is_none_or(|deadline| deadline > now)
+        || !read_home_auth(home).is_some_and(|auth| needs_force(original, &auth, now))
+        || !attempts.reserve(original, Instant::now())
+    {
+        return Ok(None);
+    }
+
+    let mut trace = Trace::start(Operation::RpcAuthStatus);
+    let reply = exchange_rpc(
+        stdin,
+        lines,
+        auth_status_request(),
+        AUTH_STATUS_ID,
+        true,
+        &mut trace,
+    )
+    .await?;
+    if reply.is_none() {
+        return Ok(None);
+    }
+    let rotated = read_home_auth(home).is_some_and(|new| {
+        new["auth_mode"] == "chatgpt"
+            && new["tokens"]["account_id"] == original["tokens"]["account_id"]
+            && new["tokens"]["access_token"]
+                .as_str()
+                .is_some_and(|token| !token.trim().is_empty())
+            && new["tokens"]["access_token"] != original["tokens"]["access_token"]
+    });
+    let outcome = if rotated {
+        Outcome::Success
+    } else {
+        Outcome::RenewalUnconfirmed
+    };
+    trace.finish(outcome, None);
+    Ok(Some(outcome))
+}
+
+async fn read_rpc_result<R: AsyncBufRead + Unpin>(
     lines: &mut Lines<R>,
     expected_id: u64,
     optional: bool,
@@ -367,20 +435,16 @@ async fn read_rpc_result<R: tokio::io::AsyncBufRead + Unpin>(
             }
             return Err(failure);
         }
-        let result = message
-            .get("result")
-            .cloned()
-            .map(Some)
-            .ok_or(AppServerError::QueryFailed);
-        trace.finish(
-            if result.is_ok() {
-                Outcome::Success
-            } else {
-                Outcome::InvalidResponse
-            },
-            message.get("result"),
-        );
-        return result;
+        let Some(result) = message.get("result") else {
+            trace.finish(Outcome::InvalidResponse, None);
+            return Err(AppServerError::QueryFailed);
+        };
+        // 续期只读取本地缓存，不让状态响应进入诊断数据。
+        if expected_id == AUTH_STATUS_ID {
+            return Ok(Some(Value::Null));
+        }
+        trace.finish(Outcome::Success, Some(result));
+        return Ok(Some(result.clone()));
     }
     Err(AppServerError::QueryFailed)
 }
@@ -402,7 +466,10 @@ fn classify_rpc_error(error: &Value) -> AppServerError {
     }
 }
 
-async fn write_rpc(stdin: &mut ChildStdin, message: &Value) -> Result<(), AppServerError> {
+async fn write_rpc<W: AsyncWrite + Unpin>(
+    stdin: &mut W,
+    message: &Value,
+) -> Result<(), AppServerError> {
     let mut line = serde_json::to_vec(message).map_err(|_| AppServerError::QueryFailed)?;
     line.push(b'\n');
     stdin
@@ -422,16 +489,26 @@ async fn request_rpc(
         0 => Operation::RpcInitialize,
         1 => Operation::RpcAccount,
         2 => Operation::RpcLimits,
-        AUTH_STATUS_ID => Operation::RpcAuthStatus,
         _ => Operation::RpcUsage,
     });
+    exchange_rpc(stdin, lines, message, expected_id, optional, &mut trace).await
+}
+
+async fn exchange_rpc<W: AsyncWrite + Unpin, R: AsyncBufRead + Unpin>(
+    stdin: &mut W,
+    lines: &mut Lines<R>,
+    message: Value,
+    expected_id: u64,
+    optional: bool,
+    trace: &mut Trace,
+) -> Result<Option<Value>, AppServerError> {
     let result = async {
         write_rpc(stdin, &message).await?;
         stdin
             .flush()
             .await
             .map_err(|_| AppServerError::QueryFailed)?;
-        read_rpc_result(lines, expected_id, optional, &mut trace).await
+        read_rpc_result(lines, expected_id, optional, trace).await
     }
     .await;
     if result.is_err() {
@@ -553,14 +630,130 @@ fn write_private_json(path: &Path, value: &Value) -> std::io::Result<()> {
 }
 
 fn read_refreshed_auth(codex_home: &Path, original: &Value) -> Option<Value> {
-    let bytes = fs::read(codex_home.join("auth.json")).ok()?;
-    let value = serde_json::from_slice::<Value>(&bytes).ok()?;
+    let mut value = read_home_auth(codex_home)?;
+    // 旧 CLI 可能在落盘时丢弃不认识的字段。轮换不能改变本机登录的所有者或发行方，
+    // 也不能从临时响应引入新的 OAuth 地址。
+    if let Some(tokens) = value.get_mut("tokens").and_then(Value::as_object_mut) {
+        for field in ["login_owner_id", "oauth_provenance"] {
+            if let Some(saved) = original["tokens"].get(field) {
+                tokens.insert(field.to_owned(), saved.clone());
+            } else {
+                tokens.remove(field);
+            }
+        }
+    }
     (value != *original).then_some(value)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn due_session(member: &str) -> Value {
+        let claims = json!({"iat":1000,"exp":4600,"sub":member});
+        json!({"auth_mode":"chatgpt","tokens":{
+            "account_id":"workspace",
+            "access_token":format!("e30.{}.test",URL_SAFE_NO_PAD.encode(claims.to_string())),
+            "refresh_token":"fixture"
+        }})
+    }
+
+    #[test]
+    fn unconfirmed_renewal_preserves_limits_and_cools_only_this_session() {
+        tauri::async_runtime::block_on(async {
+            let dir = tempfile::tempdir().unwrap();
+            let auth = due_session("first");
+            write_private_json(&dir.path().join("auth.json"), &auth).unwrap();
+            let attempts = RenewalAttempts::default();
+            // CLI 可在底层续期被限流时正常返回，后面的额度仍可用。
+            let responses = b"{\"id\":4,\"result\":{\"authMethod\":\"chatgpt\"}}\n{\"id\":2,\"result\":{\"rateLimits\":{}}}\n";
+            let mut lines = responses.as_slice().lines();
+            let mut sent = Vec::new();
+            let result = renew_if_due(&mut sent, &mut lines, dir.path(), &auth, &attempts).await;
+            assert!(matches!(result, Ok(Some(Outcome::RenewalUnconfirmed))));
+            assert!(serde_json::from_slice::<Value>(&sent).unwrap() == auth_status_request());
+            sent.clear();
+            let retry = renew_if_due(&mut sent, &mut lines, dir.path(), &auth, &attempts).await;
+            assert!(matches!(retry, Ok(None)));
+            assert!(sent.is_empty());
+            let mut trace = Trace::start(Operation::RpcLimits);
+            let limits = read_rpc_result(&mut lines, 2, false, &mut trace)
+                .await
+                .unwrap();
+            assert!(parse_result::<RateLimitsResponse>(limits).is_ok());
+            let now = Instant::now();
+            assert!(attempts.reserve(&due_session("second"), now));
+            assert!(!attempts.reserve(&auth, now));
+            assert!(attempts.reserve(&auth, now + RENEWAL_COOLDOWN));
+        });
+    }
+
+    #[test]
+    fn renewal_requires_a_real_rotation_and_keeps_local_metadata() {
+        tauri::async_runtime::block_on(async {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("auth.json");
+            let mut auth = due_session("member");
+            auth["tokens"]["login_owner_id"] = json!("owner");
+            auth["tokens"]["oauth_provenance"] =
+                json!({"issuer":"https://issuer.invalid","client_id":"local"});
+            write_private_json(&path, &auth).unwrap();
+            let attempts = RenewalAttempts::default();
+            let (input, output) = tokio::io::duplex(1024);
+            let (reader, mut writer) = tokio::io::split(input);
+            let (server_read, mut server_write) = tokio::io::split(output);
+            let mut lines = BufReader::new(reader).lines();
+            let simulate_cli = async {
+                let mut requests = BufReader::new(server_read).lines();
+                let line = requests.next_line().await.unwrap().unwrap();
+                assert!(serde_json::from_str::<Value>(&line).unwrap() == auth_status_request());
+                let mut next = auth.clone();
+                let tokens = next["tokens"].as_object_mut().unwrap();
+                tokens.remove("login_owner_id");
+                tokens.insert(
+                    "oauth_provenance".into(),
+                    json!({"issuer":"https://other.invalid","client_id":"other"}),
+                );
+                tokens.insert("access_token".into(), json!("rotated-fixture"));
+                fs::write(&path, serde_json::to_vec(&next).unwrap()).unwrap();
+                server_write
+                    .write_all(b"{\"id\":4,\"result\":{}}\n")
+                    .await
+                    .unwrap();
+            };
+            let (result, ()) = futures_util::future::join(
+                renew_if_due(&mut writer, &mut lines, dir.path(), &auth, &attempts),
+                simulate_cli,
+            )
+            .await;
+            assert!(matches!(result, Ok(Some(Outcome::Success))));
+            let saved = read_refreshed_auth(dir.path(), &auth).unwrap();
+            for field in ["login_owner_id", "oauth_provenance"] {
+                assert!(saved["tokens"][field] == auth["tokens"][field]);
+            }
+            assert!(saved["tokens"]["access_token"] != auth["tokens"]["access_token"]);
+        });
+    }
+
+    #[test]
+    fn no_extra_request_for_rotated_credentials_or_api_key_mode() {
+        tauri::async_runtime::block_on(async {
+            let dir = tempfile::tempdir().unwrap();
+            let current = due_session("current");
+            write_private_json(&dir.path().join("auth.json"), &current).unwrap();
+            let attempts = RenewalAttempts::default();
+            let mut api_key = current.clone();
+            api_key["auth_mode"] = json!("apikey");
+            for original in [due_session("old"), api_key] {
+                let mut sent = Vec::new();
+                let mut lines = b"".as_slice().lines();
+                let result =
+                    renew_if_due(&mut sent, &mut lines, dir.path(), &original, &attempts).await;
+                assert!(matches!(result, Ok(None)));
+                assert!(sent.is_empty());
+            }
+        });
+    }
 
     #[test]
     fn optional_renewal_handles_old_cli_and_rate_limits() {
