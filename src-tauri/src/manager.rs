@@ -369,23 +369,76 @@ impl Default for Vault {
 pub(crate) struct AuthIdentity {
     pub(crate) account_id: String,
     pub(crate) email: Option<String>,
-    // Only the locally derived identity is used for comparisons. Never send it upstream.
-    pub(crate) member_key: String,
+    // 比较时保留两种标识，不能把补全 user_id 当成更换成员。
+    user: Option<String>,
+    subject: Option<String>,
+    member_key: String,
     identified: bool,
     shared_plan: bool,
 }
 
 impl AuthIdentity {
-    fn matches(&self, profile: &ProfileRecord) -> bool {
-        profile.account_id == self.account_id
-            && validate_chatgpt_auth(&profile.auth)
-                .is_ok_and(|stored| stored.member_key == self.member_key)
+    // 同一工作区内的共同标识只要有一项冲突，就不能覆盖已有记录。
+    pub(crate) fn overlaps(&self, other: &Self) -> bool {
+        self.account_id == other.account_id
+            && (self.member_key == other.member_key
+                || self
+                    .user
+                    .as_ref()
+                    .is_some_and(|id| Some(id) == other.user.as_ref())
+                || self
+                    .subject
+                    .as_ref()
+                    .is_some_and(|id| Some(id) == other.subject.as_ref()))
     }
 
-    fn local_id(&self, vault: &Vault) -> String {
-        if let Some(profile) = vault.profiles.iter().find(|p| self.matches(p)) {
-            return profile.id.clone();
+    pub(crate) fn same_member(&self, other: &Self) -> bool {
+        self.overlaps(other)
+            && !matches!((&self.user, &other.user), (Some(a), Some(b)) if a != b)
+            && !matches!((&self.subject, &other.subject), (Some(a), Some(b)) if a != b)
+    }
+
+    fn matches(&self, profile: &ProfileRecord) -> bool {
+        profile.account_id == self.account_id
+            && validate_chatgpt_auth(&profile.auth).is_ok_and(|stored| self.same_member(&stored))
+    }
+
+    fn matching_index(&self, vault: &Vault) -> Result<Option<usize>, ManagerError> {
+        let mut found = None;
+        for (index, profile) in vault.profiles.iter().enumerate() {
+            if profile.account_id != self.account_id {
+                continue;
+            }
+            let Ok(stored) = validate_chatgpt_auth(&profile.auth) else {
+                continue;
+            };
+            if !self.overlaps(&stored) {
+                continue;
+            }
+            if found.is_some() || !self.same_member(&stored) {
+                return Err(ManagerError::InvalidAuth(
+                    "工作区内的成员身份冲突或匹配到多个账号，已保留现有记录".into(),
+                ));
+            }
+            found = Some(index);
         }
+        Ok(found)
+    }
+
+    fn local_id(&self, vault: &Vault) -> Result<String, ManagerError> {
+        if let Some(index) = self.matching_index(vault)? {
+            return Ok(vault.profiles[index].id.clone());
+        }
+        let id = self.new_id(vault);
+        if vault.profiles.iter().any(|p| p.id == id) {
+            return Err(ManagerError::InvalidAuth(
+                "本地成员标识冲突，已保留现有记录".into(),
+            ));
+        }
+        Ok(id)
+    }
+
+    fn new_id(&self, vault: &Vault) -> String {
         if self.shared_plan
             || vault
                 .profiles
@@ -416,6 +469,8 @@ struct TokenClaims {
     #[serde(default)]
     chatgpt_user_id: Option<String>,
     #[serde(default)]
+    chatgpt_plan_type: Option<String>,
+    #[serde(default)]
     chatgpt_account_id: Option<String>,
     #[serde(default)]
     email: Option<String>,
@@ -435,6 +490,8 @@ struct OrganizationClaim {
 struct OpenAiAuthClaim {
     #[serde(default)]
     chatgpt_user_id: Option<String>,
+    #[serde(default)]
+    user_id: Option<String>,
     #[serde(default)]
     chatgpt_plan_type: Option<String>,
     #[serde(default)]
@@ -529,7 +586,9 @@ impl AccountManager {
         else {
             return CredentialFileState::Unavailable;
         };
-        if !identity.matches(profile) {
+        if !identity.matches(profile)
+            || identity.local_id(&vault).ok().as_deref() != Some(profile_id)
+        {
             return CredentialFileState::Different;
         }
         if profile.pending_login {
@@ -551,14 +610,12 @@ impl AccountManager {
         let vault = self.load_vault()?;
         let active_account_id = active_identity
             .as_ref()
-            .map(|identity| identity.local_id(&vault));
+            .and_then(|identity| identity.local_id(&vault).ok());
         let mut accounts = vault
             .profiles
             .into_iter()
             .map(|profile| AccountSummary {
-                active: active_identity
-                    .as_ref()
-                    .is_some_and(|identity| identity.matches(&profile)),
+                active: active_account_id.as_ref() == Some(&profile.id),
                 pending_login: profile.pending_login,
                 id: profile.id.clone(),
                 label: profile.label,
@@ -593,12 +650,10 @@ impl AccountManager {
         let identity = validate_chatgpt_auth(&auth)?;
         let mut vault = self.load_vault()?;
         upsert_profile(&mut vault, auth, Some(label))?;
-        for profile in &mut vault.profiles {
-            if identity.matches(profile) {
-                profile.pending_login = false;
-            }
+        let id = identity.local_id(&vault)?;
+        if let Some(profile) = vault.profiles.iter_mut().find(|p| p.id == id) {
+            profile.pending_login = false;
         }
-        let id = identity.local_id(&vault);
         record_activation(&mut vault, &id, unix_timestamp());
         self.save_vault(&vault)?;
         self.status()
@@ -762,7 +817,7 @@ impl AccountManager {
             .iter()
             .find(|profile| profile.id == profile_id)
             .ok_or(ManagerError::ProfileNotFound)?;
-        if !identity.matches(profile) {
+        if identity.local_id(&vault)? != profile_id || !identity.matches(profile) {
             return Err(ManagerError::InvalidAuth(
                 "刷新后的凭据与待迁移账号不一致，请重新登录".to_string(),
             ));
@@ -773,7 +828,10 @@ impl AccountManager {
             .read_live_auth()
             .ok()
             .and_then(|auth| validate_chatgpt_auth(&auth).ok())
-            .is_some_and(|active| active.member_key == identity.member_key);
+            .is_some_and(|active| {
+                active.same_member(&identity)
+                    && active.local_id(&vault).ok().as_deref() == Some(profile_id)
+            });
         if selected_account_is_active && !profile.pending_login {
             // refresh_token 已经轮换时，优先更新 Codex 正在读取的缓存，避免它继续使用旧值。
             self.write_live_auth(&refreshed_auth)?;
@@ -821,10 +879,7 @@ impl AccountManager {
                 refresh_saved_profile(&mut vault, current_auth)?;
             }
         }
-        let already_saved = vault
-            .profiles
-            .iter()
-            .any(|profile| identity.matches(profile));
+        let already_saved = identity.matching_index(&vault)?.is_some();
         upsert_profile(
             &mut vault,
             auth.clone(),
@@ -951,11 +1006,10 @@ impl AccountManager {
         let identity = validate_chatgpt_auth(&auth)?;
         let mut vault = self.load_vault()?;
         upsert_login(&mut vault, auth, label)?;
-        let profile = vault
-            .profiles
-            .iter_mut()
-            .find(|p| identity.matches(p))
+        let index = identity
+            .matching_index(&vault)?
             .ok_or(ManagerError::ProfileNotFound)?;
+        let profile = &mut vault.profiles[index];
         profile.pending_login = true;
         let id = profile.id.clone();
         self.save_vault(&vault)?;
@@ -984,17 +1038,15 @@ impl AccountManager {
     fn commit_activation(&self, vault: &mut Vault, auth: &Value) -> Result<(), ManagerError> {
         let identity = validate_chatgpt_auth(auth)?;
         let activated_at = unix_timestamp();
-        let id = identity.local_id(vault);
+        let id = identity.local_id(vault)?;
         vault.pending_activation = Some(ActivationRecord {
             account_id: id.clone(),
             activated_at,
         });
         self.save_vault(vault)?;
         self.write_live_auth(auth)?;
-        for profile in &mut vault.profiles {
-            if identity.matches(profile) {
-                profile.pending_login = false;
-            }
+        if let Some(profile) = vault.profiles.iter_mut().find(|p| p.id == id) {
+            profile.pending_login = false;
         }
         record_activation(vault, &id, activated_at);
         vault.pending_activation = None;
@@ -1112,7 +1164,7 @@ impl AccountManager {
         let active_account_id = live_auth
             .as_ref()
             .and_then(|auth| validate_chatgpt_auth(auth).ok())
-            .map(|identity| identity.local_id(&vault));
+            .and_then(|identity| identity.local_id(&vault).ok());
         let QuotaOutcome {
             query_permit: _query_permit,
             profile_id,
@@ -1225,6 +1277,11 @@ impl AccountManager {
         active_account_id: Option<&str>,
     ) -> Result<bool, ManagerError> {
         require_same_member(original_auth, refreshed_auth)?;
+        if let Some(index) = validate_chatgpt_auth(refreshed_auth)?.matching_index(vault)? {
+            if vault.profiles[index].id != profile_id {
+                return Ok(false);
+            }
+        }
         if let Some(profile) = vault
             .profiles
             .iter_mut()
@@ -1311,7 +1368,7 @@ impl AccountManager {
         let active_account_id = if let Ok(auth) = self.read_live_auth() {
             if let Ok(identity) = validate_chatgpt_auth(&auth) {
                 vault_changed |= refresh_saved_profile(&mut vault, auth)?;
-                Some(identity.local_id(&vault))
+                identity.local_id(&vault).ok()
             } else {
                 None
             }
@@ -1492,7 +1549,11 @@ impl AccountManager {
                 .read_live_auth()
                 .ok()
                 .and_then(|auth| validate_chatgpt_auth(&auth).ok());
-            if active.is_some_and(|identity| identity.local_id(vault) == pending.account_id) {
+            if active
+                .and_then(|identity| identity.local_id(vault).ok())
+                .as_ref()
+                == Some(&pending.account_id)
+            {
                 if let Ok(live_auth) = self.read_live_auth() {
                     for profile in &mut vault.profiles {
                         if profile.id == pending.account_id && profile.auth == live_auth {
@@ -1528,17 +1589,11 @@ fn refresh_saved_profile(vault: &mut Vault, auth: Value) -> Result<bool, Manager
     let Ok(identity) = validate_chatgpt_auth(&auth) else {
         return Ok(false);
     };
-    if vault
-        .profiles
-        .iter()
-        .any(|p| identity.matches(p) && p.pending_login)
-    {
+    let Ok(Some(index)) = identity.matching_index(vault) else {
         return Ok(false);
-    }
-    if !vault
-        .profiles
-        .iter()
-        .any(|profile| identity.matches(profile))
+    };
+    if vault.profiles[index].pending_login
+        || require_same_member(&vault.profiles[index].auth, &auth).is_err()
     {
         return Ok(false);
     }
@@ -1548,10 +1603,7 @@ fn refresh_saved_profile(vault: &mut Vault, auth: Value) -> Result<bool, Manager
 // Browser sign-in identifies the member. Keep the existing label on reauthorization.
 fn upsert_login(vault: &mut Vault, auth: Value, label: &str) -> Result<bool, ManagerError> {
     let identity = validate_chatgpt_auth(&auth)?;
-    let existing = vault
-        .profiles
-        .iter()
-        .any(|profile| identity.matches(profile));
+    let existing = identity.matching_index(vault)?.is_some();
     upsert_profile(vault, auth, (!existing).then_some(label))
 }
 
@@ -1562,11 +1614,8 @@ fn upsert_profile(
 ) -> Result<bool, ManagerError> {
     let identity = validate_chatgpt_auth(&auth)?;
     let now = unix_timestamp();
-    if let Some(profile) = vault
-        .profiles
-        .iter_mut()
-        .find(|profile| identity.matches(profile))
-    {
+    if let Some(index) = identity.matching_index(vault)? {
+        let profile = &mut vault.profiles[index];
         let changed = label.is_some_and(|label| profile.label != label)
             || profile.email != identity.email
             || profile.auth != auth;
@@ -1587,7 +1636,7 @@ fn upsert_profile(
         .as_deref()
         .unwrap_or("未命名账号")
         .to_string();
-    let id = identity.local_id(vault);
+    let id = identity.new_id(vault);
     if (!identity.identified
         && (identity.shared_plan
             || vault
@@ -1787,66 +1836,89 @@ pub(crate) fn validate_chatgpt_auth(auth: &Value) -> Result<AuthIdentity, Manage
         .or_else(|| account_id_from_claims(id_claims.as_ref()))
         .or_else(|| account_id_from_claims(access_claims.as_ref()))
         .ok_or_else(|| ManagerError::InvalidAuth("无法识别当前 ChatGPT 账号 ID".to_string()))?;
-    let email = id_claims
-        .as_ref()
-        .and_then(|claims| claims.email.clone())
-        .or_else(|| {
-            access_claims
-                .as_ref()
-                .and_then(|claims| claims.email.clone())
+    identity_from_claims(
+        account_id,
+        [id_claims.as_ref(), access_claims.as_ref()],
+        tokens["access_token"].as_str(),
+    )
+}
+
+// 同时核对 ID 和访问凭据。迁移时必须先单独核对刷新响应，旧 ID 不能为新成员背书。
+fn identity_from_claims(
+    account_id: String,
+    claims: [Option<&TokenClaims>; 2],
+    session: Option<&str>,
+) -> Result<AuthIdentity, ManagerError> {
+    let claims = claims.into_iter().flatten();
+    let email = claims.clone().find_map(|c| c.email.clone());
+    let mut user = None;
+    let mut subject = None;
+    let mut personal = false;
+    let mut shared_plan = false;
+    for claim in claims {
+        let nested = claim.openai_auth.as_ref();
+        let nested_user = nested.and_then(|a| {
+            a.chatgpt_user_id
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .or(a.user_id.as_deref())
         });
-    let claims = [id_claims.as_ref(), access_claims.as_ref()];
-    let users: Vec<&str> = claims
-        .iter()
+        for id in [claim.chatgpt_user_id.as_deref(), nested_user]
+            .into_iter()
+            .flatten()
+            .filter(|s| !s.trim().is_empty())
+        {
+            if user.replace(id).is_some_and(|previous| previous != id) {
+                return Err(ManagerError::InvalidAuth(
+                    "凭据中的工作区成员身份不一致".into(),
+                ));
+            }
+        }
+        if let Some(sub) = claim.sub.as_deref().filter(|s| !s.trim().is_empty()) {
+            if subject.replace(sub).is_some_and(|previous| previous != sub) {
+                return Err(ManagerError::InvalidAuth("凭据中的登录身份不一致".into()));
+            }
+        }
+        // 邮箱只为明确的个人套餐兜底。新增或未知的套餐不能默认为个人账号。
+        for plan in [
+            claim.chatgpt_plan_type.as_deref(),
+            nested.and_then(|a| a.chatgpt_plan_type.as_deref()),
+        ]
+        .into_iter()
         .flatten()
-        .flat_map(|c| {
-            [
-                c.chatgpt_user_id.as_deref(),
-                c.openai_auth
-                    .as_ref()
-                    .and_then(|a| a.chatgpt_user_id.as_deref()),
-            ]
-        })
-        .flatten()
-        .filter(|id| !id.trim().is_empty())
-        .collect();
-    if users.windows(2).any(|ids| ids[0] != ids[1]) {
-        return Err(ManagerError::InvalidAuth(
-            "凭据中的工作区成员身份不一致".into(),
-        ));
+        {
+            if matches!(
+                plan.to_ascii_lowercase().as_str(),
+                "free" | "go" | "plus" | "pro" | "prolite" | "promax"
+            ) {
+                personal = true;
+            } else {
+                shared_plan = true;
+            }
+        }
     }
-    let subjects: Vec<&str> = claims
-        .iter()
-        .flatten()
-        .filter_map(|c| c.sub.as_deref())
-        .filter(|s| !s.trim().is_empty())
-        .collect();
-    if users.is_empty() && subjects.windows(2).any(|ids| ids[0] != ids[1]) {
-        return Err(ManagerError::InvalidAuth("凭据中的登录身份不一致".into()));
-    }
-    let shared_plan = claims
-        .iter()
-        .flatten()
-        .filter_map(|c| c.openai_auth.as_ref()?.chatgpt_plan_type.as_deref())
-        .any(|p| matches!(p, "team" | "business" | "enterprise" | "edu"));
     let normalized_email = email
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_lowercase);
-    let (kind, value) = if let Some(id) = users.first() {
-        ("user", *id)
-    } else if let Some(sub) = subjects.first() {
-        ("sub", *sub)
-    } else if let Some(mail) = normalized_email.as_deref().filter(|_| !shared_plan) {
+    let (kind, value) = if let Some(id) = user {
+        ("user", id)
+    } else if let Some(sub) = subject {
+        ("sub", sub)
+    } else if let Some(mail) = normalized_email
+        .as_deref()
+        .filter(|_| personal && !shared_plan)
+    {
         ("email", mail)
+    } else if let Some(token) = session {
+        // 旧版不透明凭据只识别原会话，指纹不作为公开的账号 ID。
+        ("opaque", token)
     } else {
-        (
-            "opaque",
-            tokens["access_token"].as_str().unwrap_or_default(),
-        )
+        return Err(ManagerError::InvalidAuth(
+            "无法独立确认工作区成员身份，请重新登录".into(),
+        ));
     };
-    // Opaque inputs can recognize the exact same session only. Its fingerprint is never a public profile ID.
     let member_key = format!(
         "{:x}",
         Sha256::digest(serde_json::to_vec(&[&account_id, kind, value]).expect("strings serialize"))
@@ -1854,6 +1926,8 @@ pub(crate) fn validate_chatgpt_auth(auth: &Value) -> Result<AuthIdentity, Manage
     Ok(AuthIdentity {
         account_id,
         email,
+        user: user.map(str::to_owned),
+        subject: subject.map(str::to_owned),
         member_key,
         identified: kind != "opaque",
         shared_plan,
@@ -1995,7 +2069,22 @@ async fn query_account_details_inner(
 }
 
 fn require_same_member(original: &Value, refreshed: &Value) -> Result<(), ManagerError> {
-    if validate_chatgpt_auth(original)?.member_key != validate_chatgpt_auth(refreshed)?.member_key {
+    let previous = validate_chatgpt_auth(original)?;
+    let next = validate_chatgpt_auth(refreshed)?;
+    // 共享工作区的访问凭据单独轮换时，旧 ID 不能证明新访问凭据属于谁。
+    let mut verified = previous.same_member(&next);
+    if verified
+        && (previous.shared_plan || next.shared_plan)
+        && original["tokens"]["access_token"] != refreshed["tokens"]["access_token"]
+        && original["tokens"]["id_token"] == refreshed["tokens"]["id_token"]
+    {
+        let access = refreshed["tokens"]["access_token"]
+            .as_str()
+            .and_then(parse_claims);
+        let fresh = identity_from_claims(next.account_id.clone(), [None, access.as_ref()], None)?;
+        verified = previous.same_member(&fresh);
+    }
+    if !verified {
         return Err(ManagerError::InvalidAuth(
             "刷新后的成员与原登录不一致，已保留原凭据".into(),
         ));
@@ -2376,7 +2465,7 @@ async fn refresh_codex_auth(auth: &Value) -> Result<Value, ManagerError> {
             Value::String(Utc::now().to_rfc3339()),
         );
     }
-    validate_chatgpt_auth(&next)?;
+    require_same_member(auth, &next)?;
     Ok(next)
 }
 
@@ -2542,16 +2631,15 @@ fn materialize_transferred_auth(
         ));
     }
     let refreshed_id_token = refreshed.id_token.filter(|token| !token.trim().is_empty());
-    let id_token_account_id = refreshed_id_token
-        .as_deref()
-        .map(account_id_from_transferred_id_token)
-        .transpose()
-        .map_err(|_| {
-            ManagerError::InvalidAuth("刷新响应中的 id_token 无效，未导入任何内容".to_string())
-        })?;
-    let access_token_account_id = parse_claims(&refreshed.access_token)
-        .as_ref()
-        .and_then(|claims| account_id_from_claims(Some(claims)));
+    let fresh_id = refreshed_id_token.as_deref().and_then(parse_claims);
+    let fresh_access = parse_claims(&refreshed.access_token);
+    let id_token_account_id = account_id_from_claims(fresh_id.as_ref());
+    if refreshed_id_token.is_some() && id_token_account_id.is_none() {
+        return Err(ManagerError::InvalidAuth(
+            "刷新响应中的 id_token 无效，未导入任何内容".into(),
+        ));
+    }
+    let access_token_account_id = account_id_from_claims(fresh_access.as_ref());
 
     if id_token_account_id.is_none() && access_token_account_id.is_none() {
         return Err(ManagerError::InvalidAuth(
@@ -2568,7 +2656,22 @@ fn materialize_transferred_auth(
             ));
         }
     }
-    let prior_token = transferred_id_token.clone();
+    let prior_claims = parse_claims(&transferred_id_token);
+    let prior = identity_from_claims(
+        transferred_account_id.clone(),
+        [prior_claims.as_ref(), None],
+        None,
+    )?;
+    let fresh = identity_from_claims(
+        transferred_account_id.clone(),
+        [fresh_id.as_ref(), fresh_access.as_ref()],
+        None,
+    )?;
+    if !prior.same_member(&fresh) {
+        return Err(ManagerError::InvalidAuth(
+            "刷新后的成员与一次性迁移账号不一致，未导入任何内容".into(),
+        ));
+    }
     let id_token = refreshed_id_token.unwrap_or(transferred_id_token);
 
     let auth = serde_json::json!({
@@ -2584,10 +2687,6 @@ fn materialize_transferred_auth(
     });
     validate_chatgpt_auth(&auth)?;
 
-    let mut prior = auth.clone();
-    prior["tokens"]["id_token"] = Value::String(prior_token.clone());
-    prior["tokens"]["access_token"] = Value::String(prior_token);
-    require_same_member(&prior, &auth)?;
     Ok(auth)
 }
 
@@ -3185,6 +3284,7 @@ mod tests {
         let payload = URL_SAFE_NO_PAD.encode(
             serde_json::to_vec(&json!({
                 "chatgpt_account_id": account_id,
+                "chatgpt_plan_type": "plus",
                 "email": email,
             }))
             .unwrap(),
@@ -3446,6 +3546,208 @@ mod tests {
             .is_err());
         assert!(manager.read_live_auth().unwrap() == old);
         assert!(root.path().exists());
+    }
+
+    fn member_token(subject: &str, user: Option<&str>, alias: Option<&str>) -> String {
+        let mut a = json!({"chatgpt_account_id":"shared-space", "chatgpt_plan_type":"business"});
+        if let Some(u) = user {
+            a["chatgpt_user_id"] = json!(u);
+        }
+        if let Some(u) = alias {
+            a["user_id"] = json!(u);
+        }
+        let claims = json!({"sub":subject, "https://api.openai.com/auth":a});
+        format!("e30.{}.test", URL_SAFE_NO_PAD.encode(claims.to_string()))
+    }
+
+    fn sub_only_auth() -> Value {
+        let mut a = team_auth("alice", "a@example.test", "original");
+        let jwt = member_token("subject-alice", None, None);
+        a["tokens"]["id_token"] = json!(jwt);
+        a["tokens"]["access_token"] = json!(jwt);
+        a
+    }
+
+    #[test]
+    fn old_id_must_not_authorize_new_member() {
+        let (_root, m) = test_manager();
+        let original = team_auth("alice", "a@example.test", "original");
+        m.complete_device_login(original.clone(), "A").unwrap();
+        let fresh = OAuthTokenResponse {
+            access_token: member_token("subject-bob", None, None),
+            id_token: None,
+            refresh_token: Some("rotated".into()),
+        };
+        let before = fs::read(m.vault_path()).unwrap();
+        let result = materialize_transferred_auth(
+            original["tokens"]["id_token"].as_str().unwrap().into(),
+            "shared-space".into(),
+            fresh,
+        )
+        .and_then(|auth| m.import_materialized_auth(auth, None));
+        assert!(result.is_err());
+        assert!(m.read_live_auth().unwrap() == original);
+        assert!(fs::read(m.vault_path()).unwrap() == before);
+    }
+
+    #[test]
+    fn mixed_sub_in_live_login_must_not_overwrite() {
+        let (_root, m) = test_manager();
+        let original = team_auth("alice", "a@example.test", "original");
+        m.complete_device_login(original.clone(), "A").unwrap();
+        let mut mixed = original.clone();
+        mixed["tokens"]["access_token"] = json!(member_token("subject-bob", None, Some("bob")));
+        // 外部桌面写入，不经过本工具的写入前校验。
+        write_json(&m.auth_path(), &mixed).unwrap();
+        let (v, _) = m.load_usage_vault().unwrap();
+        assert!(
+            v.profiles[0].auth == original,
+            "桌面同步在 sub 冲突时覆盖了 A 的凭据"
+        );
+    }
+
+    #[test]
+    fn richer_claims_should_not_duplicate() {
+        let (_root, m) = test_manager();
+        let prev = sub_only_auth();
+        let original_id = m
+            .complete_device_login(prev, "A")
+            .unwrap()
+            .active_account_id;
+        let next = team_auth("alice", "a@example.test", "new");
+        let info = m.complete_device_login(next, "rename").unwrap();
+        assert_eq!(info.active_account_id, original_id);
+        assert_eq!(info.accounts.len(), 1);
+        assert!(info.accounts[0].label == "A");
+    }
+
+    #[test]
+    fn richer_claims_should_preserve_rotation() {
+        let (_root, m) = test_manager();
+        let prev = sub_only_auth();
+        let id = m
+            .complete_device_login(prev.clone(), "A")
+            .unwrap()
+            .active_account_id
+            .unwrap();
+        let next = team_auth("alice", "a@example.test", "new");
+        let outcome = QuotaOutcome {
+            query_permit: None,
+            profile_id: id,
+            account_id: "shared-space".into(),
+            original_auth: prev,
+            queried_at: unix_timestamp(),
+            result: Err(QuotaQueryError::Unauthorized),
+            refreshed_auth: Some(next.clone()),
+        };
+        let result = m.merge_quota_outcome(outcome);
+        assert!(
+            result.is_ok() && m.read_live_auth().unwrap() == next,
+            "工作区和 sub 均相同，轮换结果却没有落盘"
+        );
+    }
+
+    #[test]
+    fn cas3_same_sub_with_id_only_in_access() {
+        let source = member_token("subject-alice", None, None);
+        let fresh = OAuthTokenResponse {
+            access_token: member_token("subject-alice", Some("alice"), None),
+            id_token: None,
+            refresh_token: Some("rotated".into()),
+        };
+        assert!(
+            materialize_transferred_auth(source, "shared-space".into(), fresh).is_ok(),
+            "CAS3 未能导入相同 sub 的成员"
+        );
+    }
+
+    #[test]
+    fn workspace_only_does_not_prove_membership() {
+        let original = team_auth("alice", "a@example.test", "original");
+        let jwt = workspace_only_token("business");
+        let fresh = OAuthTokenResponse {
+            access_token: jwt,
+            id_token: None,
+            refresh_token: Some("rotated".into()),
+        };
+        assert!(
+            materialize_transferred_auth(
+                original["tokens"]["id_token"].as_str().unwrap().into(),
+                "shared-space".into(),
+                fresh
+            )
+            .is_err(),
+            "仅凭工作区 ID 就确认了成员身份"
+        );
+    }
+
+    fn workspace_only_token(plan: &str) -> String {
+        let claims = json!({
+            "email":"same@example.test",
+            "https://api.openai.com/auth":{"chatgpt_plan_type":plan,"chatgpt_account_id":"shared-space"}
+        });
+        format!("e30.{}.test", URL_SAFE_NO_PAD.encode(claims.to_string()))
+    }
+
+    #[test]
+    fn workspace_plan_must_not_allow_email_only_override() {
+        let (_root, m) = test_manager();
+        for plan in [
+            "self_serve_business_usage_based",
+            "self_serve_business_prolite",
+            "edu_plus",
+            "enterprise_cbp_usage_based",
+            "future_plan",
+        ] {
+            let mut auth = auth("shared-space", "same@example.test", "first");
+            let jwt = workspace_only_token(plan);
+            auth["tokens"]["id_token"] = json!(jwt);
+            auth["tokens"]["access_token"] = json!(jwt);
+            assert!(m.complete_device_login(auth, "A").is_err());
+        }
+        assert!(!m.vault_path().exists());
+        assert!(!m.auth_path().exists());
+    }
+
+    #[test]
+    fn team_refresh_cannot_reuse_old_id_as_member_proof() {
+        let (_root, m) = test_manager();
+        let original = team_auth("alice", "a@example.test", "old");
+        m.complete_device_login(original.clone(), "A").unwrap();
+        let mut next = original.clone();
+        next["tokens"]["access_token"] = json!(workspace_only_token("business"));
+        assert!(require_same_member(&original, &next).is_err());
+        let mut vault = m.load_vault().unwrap();
+        assert!(!refresh_saved_profile(&mut vault, next).unwrap());
+        assert!(vault.profiles[0].auth == original);
+    }
+
+    #[test]
+    fn alias_and_partial_claims_reuse_only_one_unambiguous_profile() {
+        let (_root, m) = test_manager();
+        let original = team_auth("alice", "a@example.test", "old");
+        let mut partial = original.clone();
+        let alias = member_token("subject-alice", None, Some("alice"));
+        partial["tokens"]["access_token"] = json!(alias);
+        partial["tokens"]["id_token"] = json!(alias);
+        assert!(require_same_member(&original, &partial).is_ok());
+        let mut conflicting = original.clone();
+        conflicting["tokens"]["access_token"] =
+            json!(member_token("subject-alice", None, Some("bob")));
+        assert!(validate_chatgpt_auth(&conflicting).is_err());
+
+        m.complete_device_login(original.clone(), "A").unwrap();
+        let mut vault = m.load_vault().unwrap();
+        let mut duplicate = vault.profiles[0].clone();
+        duplicate.id = "legacy".into();
+        duplicate.auth = sub_only_auth();
+        vault.profiles.push(duplicate);
+        m.save_vault(&vault).unwrap();
+        let before = fs::read(m.vault_path()).unwrap();
+        assert!(m.complete_device_login(partial, "duplicate").is_err());
+        assert!(m.read_live_auth().unwrap() == original);
+        assert!(fs::read(m.vault_path()).unwrap() == before);
+        assert!(!m.status().unwrap().accounts.iter().any(|p| p.active));
     }
 
     fn test_manager() -> (TempDir, AccountManager) {

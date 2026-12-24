@@ -1,8 +1,8 @@
-use crate::manager::validate_chatgpt_auth;
+use crate::manager::{validate_chatgpt_auth, AuthIdentity};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
@@ -69,13 +69,13 @@ struct DiagnosticActivation {
 
 struct LiveAuthInspection {
     check: DiagnosticCheck,
-    account_id: Option<String>,
+    identity: Option<AuthIdentity>,
 }
 
 struct VaultInspection {
     vault_check: DiagnosticCheck,
     activation_check: DiagnosticCheck,
-    account_ids: HashSet<String>,
+    members: Vec<AuthIdentity>,
 }
 
 impl DiagnosticCheck {
@@ -112,8 +112,8 @@ pub fn run_local_diagnostics(codex_home: &Path, vault_path: &Path) -> LocalDiagn
     checks.push(vault.vault_check);
     checks.push(vault.activation_check);
     checks.push(inspect_active_profile(
-        live_auth.account_id.as_deref(),
-        &vault.account_ids,
+        live_auth.identity.as_ref(),
+        &vault.members,
     ));
     checks.push(inspect_atomic_residue(codex_home, vault_path));
 
@@ -170,7 +170,7 @@ fn inspect_live_auth(path: &Path) -> LiveAuthInspection {
     if !path.exists() {
         return LiveAuthInspection {
             check: DiagnosticCheck::new("liveAuth", "missing", DiagnosticLevel::Info),
-            account_id: None,
+            identity: None,
         };
     }
     let auth = match read_json_value(path) {
@@ -178,24 +178,24 @@ fn inspect_live_auth(path: &Path) -> LiveAuthInspection {
         Err(_) => {
             return LiveAuthInspection {
                 check: DiagnosticCheck::new("liveAuth", "invalid", DiagnosticLevel::Error),
-                account_id: None,
+                identity: None,
             }
         }
     };
     if auth.get("auth_mode").and_then(Value::as_str) == Some("apikey") {
         return LiveAuthInspection {
             check: DiagnosticCheck::new("liveAuth", "apiKey", DiagnosticLevel::Info),
-            account_id: None,
+            identity: None,
         };
     }
     match validate_chatgpt_auth(&auth) {
         Ok(identity) => LiveAuthInspection {
             check: DiagnosticCheck::new("liveAuth", "ready", DiagnosticLevel::Pass),
-            account_id: Some(identity.member_key),
+            identity: Some(identity),
         },
         Err(_) => LiveAuthInspection {
             check: DiagnosticCheck::new("liveAuth", "invalid", DiagnosticLevel::Error),
-            account_id: None,
+            identity: None,
         },
     }
 }
@@ -209,7 +209,7 @@ fn inspect_vault(path: &Path) -> VaultInspection {
                 "notApplicable",
                 DiagnosticLevel::Info,
             ),
-            account_ids: HashSet::new(),
+            members: Vec::new(),
         };
     }
     let vault = match read_diagnostic_vault(path) {
@@ -222,7 +222,7 @@ fn inspect_vault(path: &Path) -> VaultInspection {
                     "unavailable",
                     DiagnosticLevel::Info,
                 ),
-                account_ids: HashSet::new(),
+                members: Vec::new(),
             }
         }
     };
@@ -239,12 +239,13 @@ fn inspect_vault(path: &Path) -> VaultInspection {
                 "unavailable",
                 DiagnosticLevel::Info,
             ),
-            account_ids: HashSet::new(),
+            members: Vec::new(),
         };
     }
 
     let mut profile_ids = HashSet::new();
-    let mut account_ids = HashSet::new();
+    let mut members = Vec::new();
+    let mut workspace_counts = HashMap::new();
     let mut invalid_profiles = 0usize;
     for profile in &vault.profiles {
         let identity = validate_chatgpt_auth(&profile.auth).ok();
@@ -252,13 +253,21 @@ fn inspect_vault(path: &Path) -> VaultInspection {
             && !profile.label.trim().is_empty()
             && !profile.account_id.trim().is_empty()
             && profile_ids.insert(profile.id.clone());
-        let identity_matches = identity.as_ref().is_some_and(|identity| {
-            identity.account_id == profile.account_id
-                && account_ids.insert(identity.member_key.clone())
-        });
-        if !structurally_valid || !identity_matches {
+        *workspace_counts
+            .entry(&profile.account_id)
+            .or_insert(0usize) += 1;
+        let Some(identity) = identity else {
+            invalid_profiles = invalid_profiles.saturating_add(1);
+            continue;
+        };
+        if !structurally_valid || identity.account_id != profile.account_id {
+            invalid_profiles = invalid_profiles.saturating_add(1);
+            continue;
+        }
+        if members.iter().any(|prior| identity.overlaps(prior)) {
             invalid_profiles = invalid_profiles.saturating_add(1);
         }
+        members.push(identity);
     }
 
     let vault_check = if invalid_profiles > 0 {
@@ -272,22 +281,16 @@ fn inspect_vault(path: &Path) -> VaultInspection {
     };
 
     // Legacy history used workspace IDs. Only accept that alias when it is unambiguous.
-    for p in &vault.profiles {
-        if vault
-            .profiles
-            .iter()
-            .filter(|item| item.account_id == p.account_id)
-            .count()
-            == 1
-        {
-            profile_ids.insert(p.account_id.clone());
+    for (workspace, count) in workspace_counts {
+        if count == 1 {
+            profile_ids.insert(workspace.clone());
         }
     }
     let activation_check = inspect_activations(&vault.activations, &profile_ids);
     VaultInspection {
         vault_check,
         activation_check,
-        account_ids,
+        members,
     }
 }
 
@@ -321,15 +324,17 @@ fn inspect_activations(
 }
 
 fn inspect_active_profile(
-    active_account_id: Option<&str>,
-    account_ids: &HashSet<String>,
+    active: Option<&AuthIdentity>,
+    members: &[AuthIdentity],
 ) -> DiagnosticCheck {
-    match active_account_id {
-        Some(account_id) if account_ids.contains(account_id) => {
-            DiagnosticCheck::new("activeProfile", "matched", DiagnosticLevel::Pass)
-        }
-        Some(_) => DiagnosticCheck::new("activeProfile", "unsaved", DiagnosticLevel::Info),
-        None => DiagnosticCheck::new("activeProfile", "notApplicable", DiagnosticLevel::Info),
+    let Some(active) = active else {
+        return DiagnosticCheck::new("activeProfile", "notApplicable", DiagnosticLevel::Info);
+    };
+    let mut candidates = members.iter().filter(|m| active.overlaps(m));
+    if candidates.next().is_some_and(|m| active.same_member(m)) && candidates.next().is_none() {
+        DiagnosticCheck::new("activeProfile", "matched", DiagnosticLevel::Pass)
+    } else {
+        DiagnosticCheck::new("activeProfile", "unsaved", DiagnosticLevel::Info)
     }
 }
 
