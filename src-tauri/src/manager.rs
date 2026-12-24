@@ -800,7 +800,7 @@ impl AccountManager {
             .iter()
             .find(|profile| profile.id == profile_id)
             .ok_or(ManagerError::ProfileNotFound)?;
-        let auth = canonical_chatgpt_auth(&profile.auth)?;
+        let auth = canonical_local_auth(&profile.auth)?;
         Ok((profile.label.clone(), auth))
     }
 
@@ -809,7 +809,7 @@ impl AccountManager {
         profile_id: &str,
         refreshed_auth: Value,
     ) -> Result<(String, Value), ManagerError> {
-        let refreshed_auth = canonical_chatgpt_auth(&refreshed_auth)?;
+        let refreshed_auth = canonical_local_auth(&refreshed_auth)?;
         let identity = validate_chatgpt_auth(&refreshed_auth)?;
         let mut vault = self.load_vault()?;
         let profile = vault
@@ -1002,7 +1002,7 @@ impl AccountManager {
         label: &str,
     ) -> Result<String, ManagerError> {
         let label = validate_label(label)?;
-        let auth = canonical_chatgpt_auth(auth)?;
+        let auth = canonical_local_auth(auth)?;
         let identity = validate_chatgpt_auth(&auth)?;
         let mut vault = self.load_vault()?;
         upsert_login(&mut vault, auth, label)?;
@@ -2093,13 +2093,36 @@ fn require_same_member(original: &Value, refreshed: &Value) -> Result<(), Manage
 }
 
 fn checked_refreshed_auth(auth: &Value, account_id: &str) -> Result<Value, ManagerError> {
-    let auth = canonical_chatgpt_auth(auth)?;
+    let auth = canonical_local_auth(auth)?;
     if validate_chatgpt_auth(&auth)?.account_id != account_id {
         return Err(ManagerError::InvalidAuth(
             "官方账户响应与本地账号不一致，请重新登录".to_string(),
         ));
     }
     Ok(auth)
+}
+
+// 只在本地 CLI 登录和同一会话轮换时保留会话元数据。迁移导入仍走
+// canonical_chatgpt_auth，不能用外部数据指定本机后续的 OAuth 发行方。
+fn canonical_local_auth(auth: &Value) -> Result<Value, ManagerError> {
+    let mut normalized = canonical_chatgpt_auth(auth)?;
+    let tokens = &auth["tokens"];
+    if let Some(owner) = tokens["login_owner_id"]
+        .as_str()
+        .filter(|id| !id.trim().is_empty())
+    {
+        normalized["tokens"]["login_owner_id"] = Value::String(owner.to_owned());
+    }
+    let source = &tokens["oauth_provenance"];
+    if let (Some(issuer), Some(client)) = (source["issuer"].as_str(), source["client_id"].as_str())
+    {
+        if !issuer.trim().is_empty() && !client.trim().is_empty() {
+            normalized["tokens"]["oauth_provenance"] = serde_json::json!({
+                "issuer": issuer, "client_id": client
+            });
+        }
+    }
+    Ok(normalized)
 }
 
 fn official_quota_details(snapshot: codex_app_server::AccountSnapshot) -> QuotaDetails {
@@ -3290,6 +3313,56 @@ mod tests {
             .unwrap(),
         );
         format!("{header}.{payload}.signature")
+    }
+
+    #[test]
+    fn rotation_preserves_session_metadata() {
+        let (_root, m) = test_manager();
+        let mut a = auth("shared-space", "a@example.test", "original");
+        a["tokens"]["login_owner_id"] = json!("fixture-session");
+        a["tokens"]["oauth_provenance"] =
+            json!({"issuer":"https://mock.invalid","client_id":"fixture-client"});
+        m.write_live_auth(&a).unwrap();
+        let id = m.save_current("A").unwrap().active_account_id.unwrap();
+        let mut new = a.clone();
+        new["tokens"]["refresh_token"] = json!("next");
+        let refreshed = checked_refreshed_auth(&new, "shared-space").unwrap();
+        let outcome = QuotaOutcome {
+            query_permit: None,
+            profile_id: id,
+            account_id: "shared-space".into(),
+            original_auth: a,
+            queried_at: unix_timestamp(),
+            result: Err(QuotaQueryError::Unauthorized),
+            refreshed_auth: Some(refreshed),
+        };
+        m.merge_quota_outcome(outcome).unwrap();
+        let live = m.read_live_auth().unwrap();
+        let vault = m.load_vault().unwrap();
+        for saved in [&live, &vault.profiles[0].auth] {
+            assert!(saved["tokens"]["login_owner_id"] == new["tokens"]["login_owner_id"]);
+            assert!(saved["tokens"]["oauth_provenance"] == new["tokens"]["oauth_provenance"]);
+            assert!(saved["tokens"]["refresh_token"] == new["tokens"]["refresh_token"]);
+        }
+    }
+
+    #[test]
+    fn local_metadata_is_not_trusted_on_transfer_or_shared() {
+        let (_root, m) = test_manager();
+        let mut value = auth("local", "a@example.test", "fixture");
+        value["tokens"]["login_owner_id"] = json!("owner");
+        value["tokens"]["oauth_provenance"] = json!({
+            "issuer":"https://test.invalid", "client_id":"test-client", "unrelated":"private"
+        });
+        let normalized = canonical_local_auth(&value).unwrap();
+        assert!(normalized["tokens"]["oauth_provenance"]
+            .get("unrelated")
+            .is_none());
+        m.import_materialized_auth(value, None).unwrap();
+        let live = m.read_live_auth().unwrap();
+        for field in ["login_owner_id", "oauth_provenance"] {
+            assert!(live["tokens"].get(field).is_none());
+        }
     }
 
     fn auth(account_id: &str, email: &str, refresh_token: &str) -> Value {
