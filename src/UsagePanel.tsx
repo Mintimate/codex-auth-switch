@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { ChevronRight } from "lucide-react";
+import { UsageTrend } from "./UsageTrend";
 import { LocalUsageStats, ModelProviderState, TokenBreakdown } from "./api";
 import { Locale, Translate } from "./i18n";
 import { redactEmails } from "./privacy";
@@ -30,6 +32,7 @@ function MetricCard({
   fullNumber,
   t,
   emphasis = false,
+  onOpen,
 }: {
   label: string;
   tokens: TokenBreakdown;
@@ -38,6 +41,7 @@ function MetricCard({
   fullNumber: Intl.NumberFormat;
   t: Translate;
   emphasis?: boolean;
+  onOpen?: () => void;
 }) {
   const cacheRate =
     tokens.inputTokens > 0
@@ -51,7 +55,18 @@ function MetricCard({
   return (
     <article className={`usage-metric ${emphasis ? "emphasis" : ""}`}>
       <div className="usage-metric-header">
-        <span>{label}</span>
+        {onOpen ? (
+          <button
+            type="button"
+            className="usage-open-today"
+            onClick={onOpen}
+            aria-label={`${label} · ${t("usageViewHourly")}`}
+          >
+            {label} <ChevronRight size={14} aria-hidden="true" />
+          </button>
+        ) : (
+          <span>{label}</span>
+        )}
         {cacheRate !== null && cacheRate > 0 && (
           <span className="usage-cache-pill">
             {t("usageCacheHitRate", { percent: cacheRate })}
@@ -153,28 +168,15 @@ export function UsagePanel({
   t,
   modelProvider,
 }: UsagePanelProps) {
-  const [hoveredDate, setHoveredDate] = useState<string | null>(null);
+  const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const compactNumber = new Intl.NumberFormat(locale, {
     notation: "compact",
     maximumFractionDigits: 1,
   });
   const fullNumber = new Intl.NumberFormat(locale);
-  const daily = usage?.daily ?? [];
-  const maxDaily = Math.max(1, ...daily.map((day) => day.tokens.totalTokens));
-  const peakDaily = Math.max(0, ...daily.map((day) => day.tokens.totalTokens));
-  const avgDaily = daily.length
-    ? Math.round(
-        daily.reduce((sum, day) => sum + day.tokens.totalTokens, 0) /
-          daily.length,
-      )
-    : 0;
-  const avgLinePercent =
-    peakDaily > 0 ? Math.min(96, Math.max(6, (avgDaily / maxDaily) * 100)) : 0;
-  const inspectedDay = hoveredDate
-    ? (daily.find((day) => day.date === hoveredDate) ?? null)
-    : null;
-
-  const breakdown = usage?.thirtyDays;
+  const selectedDay = usage?.daily.find((day) => day.date === selectedDate);
+  const today = usage?.daily.at(-1);
+  const breakdown = selectedDay?.tokens ?? usage?.thirtyDays;
   const breakdownTotal = breakdown
     ? breakdown.inputTokens + breakdown.outputTokens
     : 0;
@@ -335,6 +337,7 @@ export function UsagePanel({
               fullNumber={fullNumber}
               t={t}
               emphasis
+              onOpen={today ? () => setSelectedDate(today.date) : undefined}
             />
             <MetricCard
               label={t("last7Days")}
@@ -355,120 +358,22 @@ export function UsagePanel({
           </div>
 
           <div className="usage-insights">
-            <article className="trend-card">
-              <div className="usage-card-title">
-                <div>
-                  <strong>{t("trend14Days")}</strong>
-                  <span>
-                    {t("usageEvents", { count: usage.eventsCount })} ·{" "}
-                    {t("sessionFiles", { count: usage.filesScanned })}
-                  </span>
-                </div>
-                <div className="trend-meta-badge">
-                  {inspectedDay ? (
-                    <>
-                      <strong>{inspectedDay.date.slice(5)}</strong>
-                      <span>
-                        {compactNumber.format(inspectedDay.tokens.totalTokens)}
-                      </span>
-                    </>
-                  ) : peakDaily > 0 ? (
-                    <>
-                      <span>
-                        {t("usagePeakDay", {
-                          tokens: compactNumber.format(peakDaily),
-                        })}
-                      </span>
-                    </>
-                  ) : null}
-                </div>
-              </div>
-              <div className="trend-chart-wrap">
-                {avgDaily > 0 && (
-                  <div
-                    className="trend-avg-line"
-                    style={{ bottom: `calc(${avgLinePercent}% + 18px)` }}
-                    aria-hidden="true"
-                  >
-                    <span>
-                      {t("usageDailyAvg", {
-                        tokens: compactNumber.format(avgDaily),
-                      })}
-                    </span>
-                  </div>
-                )}
-                <div
-                  className="trend-bars"
-                  aria-label={t("trendAria")}
-                  onMouseLeave={() => setHoveredDate(null)}
-                >
-                  {daily.map((day, index) => {
-                    const total = day.tokens.totalTokens;
-                    const heightPct =
-                      total > 0 ? Math.max(6, (total / maxDaily) * 100) : 3;
-                    const ioSum =
-                      day.tokens.inputTokens + day.tokens.outputTokens;
-                    const outputPct =
-                      ioSum > 0 ? (day.tokens.outputTokens / ioSum) * 100 : 0;
-                    const isLatest = index === daily.length - 1;
-                    const isPeak = peakDaily > 0 && total === peakDaily;
-                    const isHovered = hoveredDate === day.date;
-                    return (
-                      <div
-                        className={`trend-column${isLatest ? " is-latest" : ""}${isPeak ? " is-peak" : ""}${isHovered ? " is-hovered" : ""}`}
-                        key={day.date}
-                        onMouseEnter={() => setHoveredDate(day.date)}
-                        title={`${day.date} · ${fullNumber.format(total)} tokens (${t("usageInputOutputLegend", { input: compactNumber.format(day.tokens.inputTokens), output: compactNumber.format(day.tokens.outputTokens) })})`}
-                      >
-                        <div className="trend-bar-slot">
-                          <div
-                            className="trend-bar-stack"
-                            style={{ height: `${heightPct}%` }}
-                          >
-                            {outputPct > 0 && (
-                              <span
-                                className="trend-bar-output"
-                                style={{ height: `${outputPct}%` }}
-                              />
-                            )}
-                            <span className="trend-bar-input" />
-                          </div>
-                        </div>
-                        <small>{day.date.slice(8)}</small>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-              <div className="trend-legend">
-                <span>
-                  <i className="is-input" aria-hidden="true" />
-                  {t("input")}
-                </span>
-                <span>
-                  <i className="is-output" aria-hidden="true" />
-                  {t("output")}
-                </span>
-                {inspectedDay && (
-                  <span className="trend-legend-detail">
-                    {t("usageInputOutputLegend", {
-                      input: compactNumber.format(
-                        inspectedDay.tokens.inputTokens,
-                      ),
-                      output: compactNumber.format(
-                        inspectedDay.tokens.outputTokens,
-                      ),
-                    })}
-                  </span>
-                )}
-              </div>
-            </article>
+            <UsageTrend
+              usage={usage}
+              selectedDay={selectedDay}
+              onSelect={setSelectedDate}
+              compactNumber={compactNumber}
+              fullNumber={fullNumber}
+              t={t}
+            />
 
             {breakdown && (
               <article className="breakdown-card" data-guide="usage-insights">
                 <div className="usage-card-title">
                   <div>
-                    <strong>{t("breakdown30Days")}</strong>
+                    <strong>
+                      {t(selectedDay ? "usageDayBreakdown" : "breakdown30Days")}
+                    </strong>
                     <span>{t("breakdownHint")}</span>
                   </div>
                 </div>

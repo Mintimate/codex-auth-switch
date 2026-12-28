@@ -263,6 +263,7 @@ export type LocalUsageStats = {
   daily: {
     date: string;
     tokens: TokenBreakdown;
+    hourly: TokenBreakdown[];
     byProvider?: { id: string; totalTokens: number }[];
   }[];
   byProvider?: {
@@ -585,15 +586,42 @@ const previewQuotas: AccountQuota[] = [
   },
 ];
 
+function previewHourlyUsage(total: number, index: number, lastHour: number) {
+  const weights = Array.from({ length: 24 }, (_, hour) =>
+    hour < Math.min(7, lastHour) || hour === 12 || hour > Math.min(21, lastHour)
+      ? 0
+      : 1 + ((hour * 7 + index * 3) % 13),
+  );
+  const sum = weights.reduce((a, b) => a + b, 0);
+  let cumulative = 0;
+  let previous = tokens(0);
+  return weights.map((weight) => {
+    cumulative += weight;
+    const current = tokens(Math.round((total * cumulative) / sum));
+    const delta = tokens(0);
+    for (const key of Object.keys(delta) as (keyof TokenBreakdown)[]) {
+      delta[key] = current[key] - previous[key];
+    }
+    previous = current;
+    return delta;
+  });
+}
+
 const previewLocalUsage: LocalUsageStats = {
   today: tokens(76480),
   sevenDays: tokens(495880),
   thirtyDays: tokens(1842360),
   daily: previewDailyTotals.map((total, index) => {
     const date = new Date();
-    date.setDate(date.getDate() - (previewDailyTotals.length - index - 1));
+    const daysAgo = previewDailyTotals.length - index - 1;
+    const lastHour = daysAgo === 0 ? date.getHours() : 23;
+    date.setDate(date.getDate() - daysAgo);
+    const localDate = new Date(
+      date.getTime() - date.getTimezoneOffset() * 60_000,
+    );
     return {
-      date: date.toISOString().slice(0, 10),
+      date: localDate.toISOString().slice(0, 10),
+      hourly: previewHourlyUsage(total, index, lastHour),
       byProvider: [
         { id: "openai", totalTokens: Math.round(total * 0.18) },
         { id: "provider:custom", totalTokens: Math.round(total * 0.82) },

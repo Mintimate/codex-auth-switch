@@ -1,4 +1,4 @@
-use chrono::{DateTime, Days, Local, NaiveDate};
+use chrono::{DateTime, Days, Local, NaiveDate, Timelike};
 use flate2::{read::GzDecoder, write::GzEncoder, Compression};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -203,6 +203,8 @@ impl TokenBreakdown {
 pub struct DailyUsage {
     pub date: String,
     pub tokens: TokenBreakdown,
+    // 按本地钟点索引，夏令时回拨的同一小时合并，跳过的小时保留为零。
+    pub hourly: [TokenBreakdown; 24],
     #[serde(default)]
     pub by_provider: Vec<DailyProviderUsage>,
 }
@@ -592,17 +594,18 @@ impl UsageCache {
             .unwrap_or(today);
         for file in self.files.values_mut() {
             let count = file.events.len();
-            file.events
-                .retain(|event| event_date(event.timestamp).is_some_and(|date| date >= cutoff));
+            file.events.retain(|event| {
+                local_event_time(event.timestamp).is_some_and(|time| time.date_naive() >= cutoff)
+            });
             changed |= count != file.events.len();
         }
         changed
     }
 }
 
-fn event_date(timestamp: u64) -> Option<NaiveDate> {
+fn local_event_time(timestamp: u64) -> Option<DateTime<Local>> {
     DateTime::from_timestamp(i64::try_from(timestamp).ok()?, 0)
-        .map(|date| date.with_timezone(&Local).date_naive())
+        .map(|date| date.with_timezone(&Local))
 }
 
 pub(crate) fn scan_local_usage_cached(
@@ -774,13 +777,13 @@ fn aggregate_local_usage(
     let thirty_day_start = today
         .checked_sub_days(Days::new(HISTORY_DAYS - 1))
         .unwrap_or(today);
-    let trend_start = today
-        .checked_sub_days(Days::new(TREND_DAYS - 1))
-        .unwrap_or(today);
     let mut daily = BTreeMap::new();
     for offset in (0..TREND_DAYS).rev() {
         if let Some(date) = today.checked_sub_days(Days::new(offset)) {
-            daily.insert(date, TokenBreakdown::default());
+            daily.insert(
+                date,
+                (TokenBreakdown::default(), [TokenBreakdown::default(); 24]),
+            );
         }
     }
 
@@ -807,9 +810,10 @@ fn aggregate_local_usage(
         for event in &file.events {
             let token_delta = event.tokens;
             let event_timestamp = event.timestamp;
-            let Some(event_date) = event_date(event_timestamp) else {
+            let Some(event_time) = local_event_time(event_timestamp) else {
                 continue;
             };
+            let event_date = event_time.date_naive();
             if event_date < thirty_day_start || event_date > today {
                 continue;
             }
@@ -822,14 +826,10 @@ fn aggregate_local_usage(
             if event_date == today {
                 today_tokens.add(token_delta);
             }
-            if event_date >= trend_start {
-                if let Some(bucket) = daily.get_mut(&event_date) {
-                    bucket.add(token_delta);
-                }
-            }
-
             file_tokens.add(token_delta);
-            if event_date >= trend_start {
+            if let Some((bucket, hourly)) = daily.get_mut(&event_date) {
+                bucket.add(token_delta);
+                hourly[event_time.hour() as usize].add(token_delta);
                 file_daily_tokens
                     .entry(event_date)
                     .and_modify(|total| *total = total.saturating_add(token_delta.total_tokens))
@@ -928,8 +928,9 @@ fn aggregate_local_usage(
         thirty_days,
         daily: daily
             .into_iter()
-            .map(|(date, tokens)| DailyUsage {
+            .map(|(date, (tokens, hourly))| DailyUsage {
                 date: date.format("%Y-%m-%d").to_string(),
+                hourly,
                 by_provider: daily_by_provider
                     .get(&date)
                     .map(|totals| {
@@ -1390,6 +1391,56 @@ mod tests {
             })
         )
         .unwrap();
+    }
+
+    #[test]
+    fn hourly_usage_groups_local_deltas_across_midnight_and_matches_daily_totals() {
+        let root = TempDir::new().unwrap();
+        let sessions = root.path().join("sessions");
+        fs::create_dir_all(&sessions).unwrap();
+        let mut file = File::create(sessions.join("session.jsonl")).unwrap();
+        for (day, hour, minute, total) in [
+            (23, 23, 59, 10),
+            (24, 0, 0, 30),
+            (24, 0, 45, 60),
+            (24, 1, 0, 60), // 重复的累计快照
+            (24, 9, 15, 100),
+        ] {
+            let stamp = Local
+                .with_ymd_and_hms(2026, 8, day, hour, minute, 0)
+                .unwrap();
+            write_event(
+                &mut file,
+                &stamp.to_utc().to_rfc3339(),
+                json!({"total_token_usage": {
+                    "input_tokens": total * 8 / 10, "cached_input_tokens": total / 2,
+                    "output_tokens": total / 5, "reasoning_output_tokens": total / 10,
+                    "total_tokens": total
+                }}),
+            );
+        }
+        let stats = scan_local_usage_for_date(
+            root.path(),
+            &[],
+            &[],
+            &ProviderCatalog::default(),
+            NaiveDate::from_ymd_opt(2026, 8, 24).unwrap(),
+        );
+        assert_eq!(stats.daily.len(), 14);
+        assert_eq!(stats.daily[12].hourly[23].total_tokens, 10);
+        let today = &stats.daily[13];
+        assert_eq!(today.hourly[0].total_tokens, 50);
+        assert_eq!(today.hourly[0].cached_input_tokens, 25);
+        assert_eq!(today.hourly[1], TokenBreakdown::default());
+        assert_eq!(today.hourly[9].total_tokens, 40);
+        assert_eq!(today.tokens, stats.today);
+        for day in stats.daily {
+            let mut sum = TokenBreakdown::default();
+            for hour in day.hourly {
+                sum.add(hour);
+            }
+            assert_eq!(sum, day.tokens);
+        }
     }
 
     #[test]

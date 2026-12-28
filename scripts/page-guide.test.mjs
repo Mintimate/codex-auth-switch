@@ -154,6 +154,43 @@ const noEvents = {
   filesScanned: 0,
 };
 
+test("用量趋势提供每日入口和 24 个本地小时，零用量日不显示虚构的柱高", async () => {
+  const { UsageTrend } = await server.ssrLoadModule("/src/UsageTrend.tsx");
+  const overview = renderUsage({ usage });
+  assert.equal(overview.match(/<button [^>]*class="trend-column/g)?.length, 14);
+  assert.ok(overview.includes(t("usageViewHourly")));
+  for (const day of usage.daily) {
+    assert.equal(day.hourly.length, 24);
+    for (const [field, total] of Object.entries(day.tokens)) {
+      assert.equal(day.hourly.reduce((sum, hour) => sum + hour[field], 0), total);
+    }
+  }
+  const renderDay = (selectedDay) =>
+    renderToStaticMarkup(
+      createElement(UsageTrend, {
+        usage: { ...usage, daily: [selectedDay] },
+        selectedDay,
+        onSelect: noAction,
+        compactNumber: new Intl.NumberFormat("zh-CN", { notation: "compact" }),
+        fullNumber: new Intl.NumberFormat("zh-CN"),
+        t,
+      }),
+    );
+  const day = usage.daily.at(-1);
+  const hourly = renderDay(day);
+  assert.ok(hourly.includes(t("usageHourlyTrend")));
+  assert.equal(hourly.match(/<button [^>]*class="trend-column/g)?.length, 24);
+  assert.match(hourly, /00:00/);
+  assert.match(hourly, /23:00/);
+  const empty = renderDay({
+    ...day,
+    tokens: zeroTokens,
+    hourly: Array(24).fill(zeroTokens),
+  });
+  assert.ok(empty.includes(t("usageDayEmpty")));
+  assert.doesNotMatch(empty, /trend-bar-stack|NaN|Infinity/);
+});
+
 test("跳过与完成能持久化，并在新的模块会话中恢复", async () => {
   const skipped = guideStorageKey("persist-skip", "overview");
   const completed = guideStorageKey("persist-complete", "overview");
