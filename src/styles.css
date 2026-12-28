@@ -4683,11 +4683,9 @@ button:disabled {
   box-shadow: 0 0 0 2px var(--surface);
 }
 
-.quota-heatmap-day:not(.is-empty)::after {
-  position: absolute;
+.quota-heatmap-tooltip {
+  position: fixed;
   z-index: 20;
-  bottom: calc(100% + 7px);
-  left: 50%;
   width: max-content;
   border: 1px solid var(--panel-border);
   border-radius: 7px;
@@ -4695,41 +4693,11 @@ button:disabled {
   box-shadow: var(--shadow);
   padding: 6px 8px;
   color: var(--card-solid);
-  content: attr(data-tooltip);
   font-size: var(--text-caption);
   font-weight: var(--weight-semibold);
   line-height: var(--leading-tight);
-  opacity: 0;
   pointer-events: none;
-  transform: translate(-50%, 3px);
-  transition:
-    opacity 100ms ease,
-    transform 100ms ease;
   white-space: nowrap;
-}
-
-.quota-heatmap-day:not(.is-empty):hover::after,
-.quota-heatmap-day:not(.is-empty):focus-visible::after {
-  opacity: 1;
-  transform: translate(-50%, 0);
-}
-
-.quota-heatmap-day[data-tooltip-align]::after {
-  transform: translateY(3px);
-}
-
-.quota-heatmap-day[data-tooltip-align="start"]::after {
-  left: 0;
-}
-
-.quota-heatmap-day[data-tooltip-align="end"]::after {
-  right: 0;
-  left: auto;
-}
-
-.quota-heatmap-day[data-tooltip-align]:hover::after,
-.quota-heatmap-day[data-tooltip-align]:focus-visible::after {
-  transform: translateY(0);
 }
 
 .quota-heatmap-day:focus-visible {

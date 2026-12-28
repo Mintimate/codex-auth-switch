@@ -1,4 +1,11 @@
-import type { CSSProperties, ReactNode } from "react";
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
+import { createPortal } from "react-dom";
 import type { AccountUsageDailyBucket } from "./api";
 import type { Locale, Translate } from "./i18n";
 import {
@@ -7,6 +14,79 @@ import {
   normalizeDailyUsage,
   parseIsoDay,
 } from "./quotaView";
+
+function HeatmapTooltip({ cell }: { cell: HTMLElement }) {
+  const ref = useRef<HTMLDivElement>(null);
+  // 原生模态框位于顶层，挂到 body 的提示会被它遮住。
+  const dialog = cell.closest("dialog");
+  useLayoutEffect(() => {
+    const tooltip = ref.current!;
+    const scroller = cell.closest(".quota-heatmap-scroll");
+    // 刷新账号用量时日期格可能复用，等 DOM 更新后再取当前内容和尺寸。
+    if (!scroller || !cell.dataset.tooltip) {
+      tooltip.style.visibility = "hidden";
+      return;
+    }
+    tooltip.textContent = cell.dataset.tooltip;
+    const panel = cell.closest('[role="tabpanel"]');
+    const position = () => {
+      const rect = cell.getBoundingClientRect();
+      const bounds = scroller.getBoundingClientRect();
+      const { width, height } = tooltip.getBoundingClientRect();
+      const left = Math.max(8, bounds.left);
+      const right = Math.min(window.innerWidth - 8, bounds.right);
+      const panelRect = panel?.getBoundingClientRect();
+      const top = Math.max(0, panelRect?.top ?? 0);
+      const bottom = Math.min(
+        window.innerHeight,
+        panelRect?.bottom ?? window.innerHeight,
+      );
+      const x = rect.left + (rect.width - width) / 2;
+      tooltip.style.left = `${Math.max(left, Math.min(x, right - width))}px`;
+      tooltip.style.top = `${rect.top - height - 7 >= top ? rect.top - height - 7 : rect.bottom + 7}px`;
+      const outside =
+        rect.right < left ||
+        rect.left > right ||
+        rect.bottom < top ||
+        rect.top > bottom;
+      tooltip.style.visibility = outside ? "hidden" : "visible";
+    };
+    position();
+    window.addEventListener("scroll", position, true);
+    window.addEventListener("resize", position);
+    return () => {
+      window.removeEventListener("scroll", position, true);
+      window.removeEventListener("resize", position);
+    };
+  });
+
+  return createPortal(
+    <div className="quota-heatmap-tooltip" ref={ref} aria-hidden="true" />,
+    dialog ?? document.body,
+  );
+}
+
+function HeatmapScroll({ children }: { children: ReactNode }) {
+  const [cell, setCell] = useState<HTMLElement | null>(null);
+  function inspect(target: EventTarget) {
+    setCell(
+      target instanceof HTMLElement && target.dataset.tooltip ? target : null,
+    );
+  }
+
+  return (
+    <div
+      className="quota-heatmap-scroll"
+      onMouseOver={(event) => inspect(event.target)}
+      onMouseLeave={() => setCell(null)}
+      onFocus={(event) => inspect(event.target)}
+      onBlur={() => setCell(null)}
+    >
+      {children}
+      {cell && <HeatmapTooltip cell={cell} />}
+    </div>
+  );
+}
 
 type DailyUsageHeatmapProps = {
   buckets: AccountUsageDailyBucket[];
@@ -109,7 +189,7 @@ export function DailyUsageHeatmap({
           {controls}
         </div>
       </div>
-      <div className="quota-heatmap-scroll">
+      <HeatmapScroll>
         <div className="quota-heatmap-layout">
           <div
             className="quota-heatmap-months"
@@ -171,13 +251,6 @@ export function DailyUsageHeatmap({
                   }`}
                   key={dateKey}
                   data-tooltip={tooltip}
-                  data-tooltip-align={
-                    column < weekCount / 4
-                      ? "start"
-                      : column >= (weekCount * 3) / 4
-                        ? "end"
-                        : undefined
-                  }
                   style={{
                     gridColumn: column + 1,
                     gridRow: (index % 7) + 1,
@@ -191,7 +264,7 @@ export function DailyUsageHeatmap({
             })}
           </div>
         </div>
-      </div>
+      </HeatmapScroll>
       <div className="quota-heatmap-footer">
         <span className="quota-heatmap-summary">
           {t("dailyActivitySummary", {
