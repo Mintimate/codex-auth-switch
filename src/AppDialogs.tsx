@@ -1,10 +1,10 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { LoginFlow } from "./AccountFlow";
+import { HostedLoginFlow, LoginFlow } from "./AccountFlow";
 import type { DeviceLoginResponse, LoginMethod } from "./api";
 import { localizeBackendError } from "./i18n";
-import type { Locale, Translate } from "./i18n";
+import type { Locale, MessageKey, Translate } from "./i18n";
 import { containsEmail } from "./privacy";
 
 export type DialogMode = "save" | "login" | "rename" | null;
@@ -488,9 +488,23 @@ export function DeviceLoginDialog({
   );
 }
 
+const hostedHints = {
+  checking: "hostedChecking",
+  ready: "hostedMethodHint",
+  unavailable: "hostedErrorUnavailable",
+  unsupported: "hostedErrorUnsupported",
+  unknown: "hostedCheckUnknown",
+} satisfies Record<string, MessageKey>;
+
+export type HostedRuntime = keyof typeof hostedHints;
+
+export const isHostedUnavailable = (
+  reason: unknown,
+): reason is "unavailable" | "unsupported" =>
+  reason === "unavailable" || reason === "unsupported";
+
 export function AccountNameDialog({
-  hostedLoginEnabled,
-  onOpenLabs,
+  hostedRuntime,
   loginError,
   loginMethod,
   onLoginMethodChange,
@@ -505,8 +519,7 @@ export function AccountNameDialog({
   storageMode,
   t,
 }: {
-  hostedLoginEnabled: boolean;
-  onOpenLabs: () => void;
+  hostedRuntime: HostedRuntime;
   loginError: string | null;
   loginMethod: LoginMethod;
   onLoginMethodChange: (method: LoginMethod) => void;
@@ -521,6 +534,11 @@ export function AccountNameDialog({
   storageMode: string;
   t: Translate;
 }) {
+  const hostedUnavailable = isHostedUnavailable(hostedRuntime);
+  const checking =
+    mode === "login" &&
+    loginMethod === "hosted" &&
+    hostedRuntime === "checking";
   return (
     <DialogPresence
       open={Boolean(mode)}
@@ -549,17 +567,7 @@ export function AccountNameDialog({
             (loginMethod === "device" ? (
               <LoginFlow t={t} />
             ) : (
-              <section className="login-flow-guide hosted-guide">
-                <span className="eyebrow">Codex</span>
-                <h2>{t("hostedLoginTitle")}</h2>
-                <p>{t("hostedLoginIntro")}</p>
-                <ol>
-                  <li>{t("hostedStepBrowser")}</li>
-                  <li>{t("hostedStepSave")}</li>
-                  <li>{t("hostedStepSwitch")}</li>
-                </ol>
-                <p>{t("hostedPrerequisite")}</p>
-              </section>
+              <HostedLoginFlow t={t} />
             ))}
           <div className={mode === "login" ? "login-form-pane" : undefined}>
             <span className="eyebrow">
@@ -571,12 +579,12 @@ export function AccountNameDialog({
             </span>
             <h2>
               {mode === "login"
-                ? t(hostedLoginEnabled ? "nameNewAccount" : "nameOAuthAccount")
+                ? t("nameNewAccount")
                 : mode === "save"
                   ? t("saveThisAccount")
                   : t("renameAccount")}
             </h2>
-            {mode === "login" && hostedLoginEnabled && (
+            {mode === "login" && (
               <fieldset className="login-methods" disabled={oauthTransitioning}>
                 <legend>{t("loginMethod")}</legend>
                 {(["hosted", "device"] as const).map((method) => (
@@ -585,27 +593,36 @@ export function AccountNameDialog({
                       type="radio"
                       name="login-method"
                       value={method}
+                      disabled={method === "hosted" && hostedUnavailable}
                       checked={loginMethod === method}
-                      autoFocus={loginMethod === method}
                       onChange={() => onLoginMethodChange(method)}
                     />
                     <span>
-                      <strong>
-                        {t(
-                          method === "hosted"
-                            ? "hostedLoginTitle"
-                            : "deviceLoginMethod",
+                      <span className="login-method-header">
+                        <strong>
+                          {t(
+                            method === "hosted"
+                              ? "hostedLoginTitle"
+                              : "deviceLoginMethod",
+                          )}
+                        </strong>
+                        {method === "hosted" && hostedRuntime === "ready" && (
+                          <span className="recommended-badge">
+                            {t("recommended")}
+                          </span>
                         )}
-                      </strong>
-                      {method === "hosted" && (
-                        <span className="experimental-badge">
-                          {t("experimental")}
-                        </span>
-                      )}
-                      <small>
+                        {method === "device" && (
+                          <span className="deprecated-badge">
+                            {t("deprecating")}
+                          </span>
+                        )}
+                      </span>
+                      <small
+                        aria-live={method === "hosted" ? "polite" : undefined}
+                      >
                         {t(
                           method === "hosted"
-                            ? "hostedMethodHint"
+                            ? hostedHints[hostedRuntime]
                             : "deviceMethodHint",
                         )}
                       </small>
@@ -617,7 +634,7 @@ export function AccountNameDialog({
             <label htmlFor="account-label">{t("displayName")}</label>
             <input
               id="account-label"
-              autoFocus={mode !== "login" || !hostedLoginEnabled}
+              autoFocus
               autoComplete="off"
               maxLength={60}
               type={privateMode && containsEmail(label) ? "password" : "text"}
@@ -625,6 +642,15 @@ export function AccountNameDialog({
               onChange={(event) => onLabelChange(event.target.value)}
               placeholder={t("accountNamePlaceholder")}
             />
+            {mode === "login" && loginMethod === "device" && (
+              <div
+                className="login-config-notice oauth-deprecation-notice"
+                role="note"
+              >
+                <strong>{t("oauthDeprecationTitle")}</strong>
+                <span>{t("oauthDeprecationNotice")}</span>
+              </div>
+            )}
             {mode === "login" && requiresFileStorage && (
               <div className="login-config-notice" role="note">
                 <strong>{t("loginRequiresFileStorage")}</strong>
@@ -648,18 +674,6 @@ export function AccountNameDialog({
                 {loginError}
               </p>
             )}
-            {mode === "login" && !hostedLoginEnabled && (
-              <div className="login-labs-hint">
-                <span>{t("labsLoginHint")}</span>
-                <button
-                  type="button"
-                  disabled={oauthTransitioning}
-                  onClick={onOpenLabs}
-                >
-                  {t("openLabs")}
-                </button>
-              </div>
-            )}
             <div className="dialog-actions">
               <button
                 type="button"
@@ -674,7 +688,7 @@ export function AccountNameDialog({
                 className={`button primary${
                   mode === "login" ? " oauth-launch-button" : ""
                 }`}
-                disabled={!label.trim() || oauthTransitioning}
+                disabled={!label.trim() || oauthTransitioning || checking}
               >
                 {mode === "login"
                   ? loginMethod === "hosted"

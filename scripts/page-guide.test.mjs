@@ -52,6 +52,9 @@ const [api, guideState, usageModule, accountsModule, quotaModule, locale] =
     server.ssrLoadModule("/src/locales/zh-CN.json"),
   ]);
 const { guideStorageKey, readGuideOutcome, saveGuideOutcome } = guideState;
+const { AccountNameDialog, isHostedUnavailable } = await server.ssrLoadModule(
+  "/src/AppDialogs.tsx",
+);
 const messages = locale.default;
 const t = (key, values = {}) => {
   assert.equal(typeof messages[key], "string", `Missing translation: ${key}`);
@@ -83,7 +86,6 @@ const renderAccounts = (overrides = {}) =>
   renderToStaticMarkup(
     createElement(accountsModule.AccountsPage, {
       ...shared,
-      hostedLoginEnabled: false,
       busy: false,
       loading: false,
       quotas,
@@ -330,6 +332,63 @@ test("账号空态按检测到的登录分流到保存或登录", () => {
   assert.ok(loginEmpty.includes(t("accountsEmptyLoginHint")));
   assertButton(loginEmpty, "loginNewAccount");
   assert.ok(!loginEmpty.includes(t("accountsEmptySaveHint")));
+});
+
+function renderLogin(hostedRuntime, loginMethod) {
+  return renderToStaticMarkup(
+    createElement(AccountNameDialog, {
+      ...shared,
+      mode: "login",
+      label: "本地账号",
+      hostedRuntime,
+      loginMethod,
+      loginError: null,
+      onLoginMethodChange: noAction,
+      onClose: noAction,
+      onLabelChange: noAction,
+      onSubmit: noAction,
+      oauthTransitioning: false,
+      requiresFileStorage: false,
+      storageMode: "file",
+    }),
+  );
+}
+
+test("检测期间暂停提交本地登录，仍允许手动选择设备码", () => {
+  const checking = renderLogin("checking", "hosted");
+  assert.match(checking, /<button type="submit"[^>]*disabled/);
+  assert.ok(checking.includes(t("hostedChecking")));
+  assert.ok(!checking.includes(t("recommended")));
+  const device = renderLogin("checking", "device");
+  assert.doesNotMatch(device, /<button type="submit"[^>]*disabled/);
+  assert.ok(device.includes(t("deviceLoginNextStep")));
+  assert.ok(device.includes(t("oauthDeprecationNotice")));
+});
+
+test("检测通过才推荐本地登录，超时或失败原因不明时允许用户自行尝试", () => {
+  const ready = renderLogin("ready", "hosted");
+  assert.ok(ready.includes(t("recommended")));
+  assert.ok(ready.includes(t("hostedSaveOnly")));
+  assert.ok(!ready.includes(t("oauthDeprecationNotice")));
+  for (const reason of ["expired", "network", "storage", "invalidResponse"]) {
+    assert.equal(isHostedUnavailable(reason), false);
+  }
+  const unknown = renderLogin("unknown", "hosted");
+  assert.ok(unknown.includes(t("hostedCheckUnknown")));
+  assert.ok(!unknown.includes(t("recommended")));
+  assert.doesNotMatch(unknown, /<(input|button)\b[^>]*disabled/);
+});
+
+test("明确缺失或不兼容时禁用本地登录，并保留设备码入口", () => {
+  for (const reason of ["unavailable", "unsupported"]) {
+    assert.equal(isHostedUnavailable(reason), true);
+    const html = renderLogin(reason, "device");
+    const radio = html.match(/<input [^>]*value="hosted"[^>]*>/)?.[0];
+    assert.ok(radio?.includes("disabled"));
+    assert.ok(!html.includes(t("recommended")));
+    assert.ok(html.includes(t("requestLoginCodeButton")));
+    assert.doesNotMatch(html, /<button type="submit"[^>]*disabled/);
+  }
 });
 
 test("仅当前成员有待切换登录时提示先切换再保存", () => {

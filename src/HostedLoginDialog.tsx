@@ -264,7 +264,7 @@ export function HostedLoginDialog(props: Props) {
             >
               {t(active && !completed ? "cancel" : "close")}
             </button>
-            {!active && !completed && (
+            {!active && !completed && !login.cleanupPending && (
               <button
                 className="button primary"
                 disabled={busy}

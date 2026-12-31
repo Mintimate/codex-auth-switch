@@ -8939,6 +8939,9 @@ button:disabled {
   border-color: var(--accent);
   background: var(--accent-soft);
 }
+.login-methods label:has(input:disabled) {
+  cursor: not-allowed;
+}
 .login-methods input[type="radio"] {
   width: 16px;
   height: 16px;
@@ -8950,27 +8953,17 @@ button:disabled {
   display: grid;
   gap: 4px;
 }
+.login-methods .login-method-header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 .login-methods small {
   color: var(--muted);
   font-size: var(--text-caption);
   font-weight: normal;
   line-height: 1.5;
-}
-.hosted-guide {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-}
-.hosted-guide ol {
-  display: grid;
-  gap: 18px;
-  padding-left: 22px;
-  margin: 28px 0;
-  font-size: var(--text-body);
-  line-height: 1.6;
-}
-.hosted-guide p {
-  line-height: 1.8;
 }
 .hosted-dialog {
   max-width: 540px;
@@ -9018,7 +9011,11 @@ button:disabled {
   gap: 10px;
 }
 .experimental-badge,
-.login-methods .experimental-badge {
+.recommended-badge,
+.deprecated-badge,
+.login-methods .experimental-badge,
+.login-methods .recommended-badge,
+.login-methods .deprecated-badge {
   display: inline-block;
   width: fit-content;
   border: 1px solid var(--border-strong);
@@ -9029,6 +9026,12 @@ button:disabled {
   font-size: var(--text-caption);
   font-weight: var(--weight-medium);
   line-height: var(--leading-normal);
+}
+.deprecated-badge,
+.login-methods .deprecated-badge {
+  border-color: var(--warning-border);
+  background: var(--warning-bg);
+  color: var(--warning-text, var(--danger));
 }
 .labs-feature-details {
   padding: 18px 24px 22px;
@@ -9193,23 +9196,6 @@ button:disabled {
   border: 1px solid var(--border-strong);
   border-radius: 8px;
 }
-.login-labs-hint {
-  display: grid;
-  justify-items: start;
-  gap: 6px;
-  margin-top: 16px;
-  color: var(--muted);
-  font-size: var(--text-caption);
-  line-height: var(--leading-relaxed);
-}
-.login-labs-hint button {
-  border: 0;
-  background: transparent;
-  color: var(--accent-deep);
-  padding: 4px 0;
-  font: inherit;
-  cursor: pointer;
-}
-.login-labs-hint button:hover {
-  text-decoration: underline;
+.oauth-deprecation-notice {
+  margin-top: 12px;
 }

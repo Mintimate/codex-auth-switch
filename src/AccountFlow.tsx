@@ -427,6 +427,109 @@ export function AccountFlow({
   );
 }
 
+function HostedCatScene({ t }: { t: Translate }) {
+  return (
+    <div className="oauth-scene" role="img" aria-label={t("hostedSceneAria")}>
+      <div className="oauth-scene-stage" aria-hidden="true">
+        <div className="oauth-scene-browser">
+          <span className="scene-browser-bar">
+            <i />
+            <i />
+            <i />
+          </span>
+          <strong>{t("loginSceneBrowser")}</strong>
+          <span className="scene-code">Codex</span>
+        </div>
+
+        <div className="oauth-scene-route">
+          <span className="scene-packet">•••</span>
+        </div>
+
+        <div className="oauth-scene-account">
+          <span className="scene-check">✓</span>
+          <strong>{t("loginSceneSaved")}</strong>
+          <small>{t("hostedSceneVault")}</small>
+        </div>
+
+        <SceneCat className="oauth-cat" />
+      </div>
+
+      <div className="oauth-scene-steps" aria-hidden="true">
+        <span>{t("hostedSceneStepBrowser")}</span>
+        <span>{t("hostedSceneStepSave")}</span>
+        <span>{t("hostedSceneStepSwitch")}</span>
+      </div>
+    </div>
+  );
+}
+
+export function HostedLoginFlow({ t }: { t: Translate }) {
+  const steps: { detail: string; icon: FlowIconKind; label: string }[] = [
+    {
+      detail: t("hostedFlowLaunchDetail"),
+      icon: "codex",
+      label: "Codex",
+    },
+    {
+      detail: t("hostedFlowBrowserDetail"),
+      icon: "browser",
+      label: t("loginFlowBrowser"),
+    },
+    {
+      detail: t("hostedFlowVaultDetail"),
+      icon: "file",
+      label: t("hostedFlowVault"),
+    },
+    {
+      detail: t("hostedFlowSwitchDetail"),
+      icon: "switch",
+      label: t("hostedFlowSwitch"),
+    },
+  ];
+  const connectors = [
+    t("hostedFlowContinue"),
+    t("loginFlowAuthorized"),
+    t("hostedFlowReady"),
+  ];
+
+  return (
+    <section
+      className="login-flow-guide"
+      aria-labelledby="hosted-login-flow-title"
+    >
+      <div className="login-flow-heading">
+        <span className="eyebrow">Codex</span>
+        <h2 id="hosted-login-flow-title">{t("hostedLoginTitle")}</h2>
+        <p>{t("hostedLoginIntro")}</p>
+      </div>
+
+      <HostedCatScene t={t} />
+
+      <div className="login-flow" role="list">
+        {steps.map((step, index) => (
+          <div className="login-flow-fragment" key={step.label}>
+            <div className="flow-step" role="listitem">
+              <div className={`flow-icon ${step.icon}`}>
+                <FlowIcon kind={step.icon} />
+              </div>
+              <strong>{step.label}</strong>
+              <span>{step.detail}</span>
+            </div>
+            {index < connectors.length && (
+              <FlowConnector label={connectors[index]} />
+            )}
+          </div>
+        ))}
+      </div>
+
+      <div className="login-flow-notes">
+        <strong>{t("hostedFlowPrerequisiteTitle")}</strong>
+        <span>{t("hostedPrerequisite")}</span>
+      </div>
+    </section>
+  );
+}
+
 function OAuthCatScene({ t }: { t: Translate }) {
   return (
     <div className="oauth-scene" role="img" aria-label={t("loginSceneAria")}>

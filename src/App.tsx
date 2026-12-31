@@ -6,6 +6,7 @@ import {
   ModelProviderState,
   copyAuthTransfer,
   cancelDeviceLogin,
+  checkHostedLoginRuntime,
   enableFileCredentialStorage,
   getLocalUsage,
   getModelProviderState,
@@ -40,7 +41,9 @@ import {
   AccountNameDialog,
   DeviceLoginDialog,
   DialogMode,
+  HostedRuntime,
   ImportAuthDialog,
+  isHostedUnavailable,
   PendingDeviceLogin,
   RemoveAccountDialog,
   RemoveDialogState,
@@ -69,7 +72,6 @@ const messageOf = (error: unknown) =>
 const DEFAULT_TAB_STORAGE_KEY = "codex-auth-switch-default-tab";
 const PRIVATE_MODE_STORAGE_KEY = "codex-auth-switch-private-mode";
 const SWITCH_PREFERENCE_STORAGE_KEY = "codex-auth-switch-switch-preference";
-const LABS_HOSTED_LOGIN_STORAGE_KEY = "codex-auth-switch-labs-hosted-login";
 const switchStageKeys: Record<SwitchStage, MessageKey> = {
   checking: "switchProgressChecking",
   closing: "switchProgressClosing",
@@ -131,15 +133,11 @@ function App() {
   const [hostedStartError, setHostedStartError] = useState<MessageKey | null>(
     null,
   );
-  const [hostedLoginEnabled, setHostedLoginEnabled] = useState(
-    () => window.localStorage.getItem(LABS_HOSTED_LOGIN_STORAGE_KEY) === "true",
-  );
-  const [preferredLoginMethod, setLoginMethod] =
-    useState<LoginMethod>("device");
-  // 实验室关闭后，即使上次选择过本地登录，新登录也只走设备码。
-  const loginMethod: LoginMethod = hostedLoginEnabled
-    ? preferredLoginMethod
-    : "device";
+  const [selectedMethod, setSelectedMethod] = useState<LoginMethod>("hosted");
+  const [hostedRuntime, setHostedRuntime] = useState<HostedRuntime>("unknown");
+  const loginMethod = isHostedUnavailable(hostedRuntime)
+    ? "device"
+    : selectedMethod;
   const [hostedLogin, setHostedLogin] = useState<HostedLoginStatus | null>(
     null,
   );
@@ -156,6 +154,23 @@ function App() {
     };
   }, []);
   const [dialog, setDialog] = useState<DialogMode>(null);
+  useEffect(() => {
+    if (dialog !== "login" || hostedRuntime !== "checking") return;
+    // 关闭或重新打开表单后丢弃迟到的结果，检测成功也不改变用户手选的设备码。
+    let disposed = false;
+    void checkHostedLoginRuntime().then(
+      () => {
+        if (!disposed) setHostedRuntime("ready");
+      },
+      (reason) => {
+        if (disposed) return;
+        setHostedRuntime(isHostedUnavailable(reason) ? reason : "unknown");
+      },
+    );
+    return () => {
+      disposed = true;
+    };
+  }, [dialog, hostedRuntime]);
   const [oauthTransitioning, setOauthTransitioning] = useState(false);
   const oauthTransitioningRef = useRef(false);
   const [label, setLabel] = useState("");
@@ -253,8 +268,9 @@ function App() {
   }, [switchPreference]);
 
   useEffect(() => {
-    // 项目合并已移至实验室的一次性操作，不继承旧版自动沿用偏好。
+    // 清理旧版实验性本地存储项：项目合并已改为一次性操作，本地登录已转正。
     window.localStorage.removeItem("codex-auth-switch-carry-local-projects");
+    window.localStorage.removeItem("codex-auth-switch-labs-hosted-login");
   }, []);
 
   useEffect(() => {
@@ -264,13 +280,6 @@ function App() {
   useEffect(() => {
     window.localStorage.setItem(DEFAULT_TAB_STORAGE_KEY, defaultTab);
   }, [defaultTab]);
-
-  useEffect(() => {
-    window.localStorage.setItem(
-      LABS_HOSTED_LOGIN_STORAGE_KEY,
-      String(hostedLoginEnabled),
-    );
-  }, [hostedLoginEnabled]);
 
   useEffect(() => {
     workspaceRef.current?.scrollTo({ top: 0 });
@@ -496,7 +505,7 @@ function App() {
     const nextLabel = label.trim();
     if (!nextLabel || !dialog) return;
     if (dialog === "login" && loginMethod === "hosted") {
-      if (oauthTransitioningRef.current) return;
+      if (hostedRuntime === "checking" || oauthTransitioningRef.current) return;
       oauthTransitioningRef.current = true;
       setOauthTransitioning(true);
       setError(null);
@@ -750,7 +759,6 @@ function App() {
 
             {activeTab === "accounts" && (
               <AccountsPage
-                hostedLoginEnabled={hostedLoginEnabled}
                 busy={Boolean(busy) || loading || switchingId !== null}
                 loading={loading}
                 locale={locale}
@@ -766,7 +774,11 @@ function App() {
                 }}
                 onOpenConfig={() => setActiveTab("config")}
                 onOpenQuota={() => setActiveTab("quota")}
-                onLogin={(accountLabel) => openDialog("login", accountLabel)}
+                onLogin={(accountLabel) => {
+                  setSelectedMethod("hosted");
+                  setHostedRuntime("checking");
+                  openDialog("login", accountLabel);
+                }}
                 onRefresh={() => void refresh().then(() => refreshQuotas())}
                 onRemove={(account, accountLabel) =>
                   setRemoveDialog({
@@ -905,23 +917,6 @@ function App() {
                   accountBusy={Boolean(busy || switchingId)}
                   theme={theme}
                   onThemeChange={setTheme}
-                  hostedLoginEnabled={hostedLoginEnabled}
-                  onHostedLoginChange={(enabled) => {
-                    setHostedLoginEnabled(enabled);
-                    setHostedStartError(null);
-                    if (!enabled) setLoginMethod("device");
-                  }}
-                  onTryHostedLogin={() => {
-                    if (!hostedLoginEnabled) return;
-                    setLoginMethod("hosted");
-                    setActiveTab("accounts");
-                    openDialog(
-                      "login",
-                      t("numberedAccount", {
-                        number: (status?.accounts.length ?? 0) + 1,
-                      }),
-                    );
-                  }}
                   t={t}
                 />
               </div>
@@ -1054,21 +1049,19 @@ function App() {
         }}
         requiresFileStorage={!status?.supported}
         onDevice={() => {
+          const reason = hostedLogin?.error;
+          if (isHostedUnavailable(reason)) setHostedRuntime(reason);
           setHostedLogin(null);
-          setLoginMethod("device");
+          setSelectedMethod("device");
           openDialog("login", label);
         }}
         t={t}
       />
       <AccountNameDialog
-        hostedLoginEnabled={hostedLoginEnabled}
-        onOpenLabs={() => {
-          setDialog(null);
-          setActiveTab("labs");
-        }}
+        hostedRuntime={hostedRuntime}
         loginMethod={loginMethod}
         onLoginMethodChange={(method) => {
-          setLoginMethod(method);
+          setSelectedMethod(method);
           setHostedStartError(null);
         }}
         loginError={hostedStartError ? t(hostedStartError) : null}

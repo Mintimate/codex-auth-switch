@@ -88,7 +88,6 @@ function saveViewMode(mode: AccountViewMode) {
 }
 
 type AccountsPageProps = {
-  hostedLoginEnabled: boolean;
   busy: boolean;
   loading: boolean;
   locale: Locale;
@@ -187,7 +186,6 @@ function AccountsListSkeleton({ label }: { label: string }) {
 }
 
 export function AccountsPage({
-  hostedLoginEnabled,
   busy,
   loading,
   locale,
@@ -257,11 +255,7 @@ export function AccountsPage({
           {
             target: '[data-guide="accounts-add-actions"]',
             title: t("accountsGuideAddTitle"),
-            description: t(
-              hostedLoginEnabled
-                ? "accountsGuideAddHostedDescription"
-                : "accountsGuideAddDescription",
-            ),
+            description: t("accountsGuideAddHostedDescription"),
           },
           {
             target: '[data-guide="accounts-list"] .account-quota-summary',
@@ -297,9 +291,7 @@ export function AccountsPage({
             description: t(
               status.activeAccountId
                 ? "accountsGuideSaveDescription"
-                : hostedLoginEnabled
-                  ? "accountsGuideFirstLoginHostedDescription"
-                  : "accountsGuideFirstLoginDescription",
+                : "accountsGuideFirstLoginHostedDescription",
             ),
           },
         ];
@@ -553,11 +545,7 @@ export function AccountsPage({
               aria-describedby={
                 accounts.length === 0 ? "add-account-guide" : undefined
               }
-              title={t(
-                hostedLoginEnabled
-                  ? "loginNewAccountHint"
-                  : "oauthLoginNewAccountHint",
-              )}
+              title={t("loginNewAccountHint")}
               disabled={isPublicDemo || busy || !status}
               onClick={() =>
                 onLogin(
@@ -762,11 +750,7 @@ export function AccountsPage({
               {t("accountAddGuideLabel")}
               <ChevronDown size={14} aria-hidden="true" />
             </summary>
-            <p id="add-account-guide">
-              {t(
-                hostedLoginEnabled ? "accountAddGuide" : "oauthAccountAddGuide",
-              )}
-            </p>
+            <p id="add-account-guide">{t("accountAddGuide")}</p>
           </details>
         )}
       </section>
