@@ -109,6 +109,7 @@
   "saveCurrentLogin": "保存当前账号",
   "saveCurrentLoginCompact": "保存当前",
   "saveCurrentLoginHint": "保存当前 Codex 登录，方便以后切换",
+  "saveCurrentPendingHint": "此账号有待切换的新登录，请先切换到该账号再保存",
   "loginNewAccount": "登录新账号",
   "loginNewAccountHint": "选择本地 Codex 登录或 OAuth 登录",
   "importAuth": "导入一次性迁移 Auth",

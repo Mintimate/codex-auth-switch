@@ -72,6 +72,7 @@ pub enum ManagerError {
     UnsupportedStorage(String),
     InvalidAuth(String),
     ProfileNotFound,
+    PendingLogin,
     Network(String),
     DeviceCodeExpired,
     DeviceLoginCancelled,
@@ -157,6 +158,7 @@ impl fmt::Display for ManagerError {
                 "当前 Codex 凭据存储模式为 {mode}；请先在 config.toml 中设置 cli_auth_credentials_store = \"file\""
             ),
             Self::ProfileNotFound => formatter.write_str("找不到指定账号"),
+            Self::PendingLogin => formatter.write_str("此账号有待切换的新登录，请先切换到该账号再保存"),
             Self::DeviceLoginCancelled => formatter.write_str("登录已取消，请重新发起登录"),
             Self::DeviceCodeExpired => {
                 formatter.write_str("登录验证码已过期，请重新发起登录")
@@ -649,11 +651,12 @@ impl AccountManager {
         let auth = self.read_live_auth()?;
         let identity = validate_chatgpt_auth(&auth)?;
         let mut vault = self.load_vault()?;
-        upsert_profile(&mut vault, auth, Some(label))?;
         let id = identity.local_id(&vault)?;
-        if let Some(profile) = vault.profiles.iter_mut().find(|p| p.id == id) {
-            profile.pending_login = false;
+        // 同一成员重新授权后，真实 Home 仍是旧登录，只有显式激活才能替换待切换状态。
+        if vault.profiles.iter().any(|p| p.id == id && p.pending_login) {
+            return Err(ManagerError::PendingLogin);
         }
+        upsert_profile(&mut vault, auth, Some(label))?;
         record_activation(&mut vault, &id, unix_timestamp());
         self.save_vault(&vault)?;
         self.status()
@@ -3552,6 +3555,39 @@ mod tests {
         assert!(m.save_hosted_login(&unknown, "Unknown").is_err());
         assert_eq!(before, fs::read(m.vault_path()).unwrap());
         assert_eq!(m.read_live_auth().unwrap(), a);
+    }
+
+    #[test]
+    fn save_current_protects_pending_login_only_for_the_same_member() {
+        let (_root, manager) = test_manager();
+        let old = team_auth("alice", "same@example.test", "old");
+        let new = team_auth("alice", "same@example.test", "new");
+        manager.write_live_auth(&old).unwrap();
+        manager.save_current("A").unwrap();
+        let id = manager.save_hosted_login(&new, "A2").unwrap();
+        let before = fs::read(manager.vault_path()).unwrap();
+        assert!(matches!(
+            manager.save_current("改名"),
+            Err(ManagerError::PendingLogin)
+        ));
+        assert!(fs::read(manager.vault_path()).unwrap() == before);
+        assert!(manager.read_live_auth().unwrap() == old);
+
+        let other = team_auth("bob", "same@example.test", "other");
+        manager.write_live_auth(&other).unwrap();
+        let status = manager.save_current("B").unwrap();
+        assert_eq!(status.accounts.len(), 2);
+        assert!(status
+            .accounts
+            .iter()
+            .any(|a| a.id == id && a.pending_login));
+        manager.switch_account(&id).unwrap();
+        assert!(manager.read_live_auth().unwrap() == canonical_local_auth(&new).unwrap());
+        let status = manager.save_current("已切换").unwrap();
+        assert!(status
+            .accounts
+            .iter()
+            .any(|a| a.id == id && !a.pending_login && a.label == "已切换"));
     }
 
     #[test]

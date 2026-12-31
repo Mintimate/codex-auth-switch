@@ -332,6 +332,23 @@ test("账号空态按检测到的登录分流到保存或登录", () => {
   assert.ok(!loginEmpty.includes(t("accountsEmptySaveHint")));
 });
 
+test("仅当前成员有待切换登录时提示先切换再保存", () => {
+  for (const pendingActive of [true, false]) {
+    const accounts = status.accounts.map((account) => ({
+      ...account,
+      pendingLogin: account.active === pendingActive,
+    }));
+    const html = renderAccounts({ status: { ...status, accounts } });
+    const save = html.match(/<button data-guide="accounts-save"[^>]*>/)?.[0];
+    assert.ok(save);
+    assert.ok(
+      save.includes(
+        t(pendingActive ? "saveCurrentPendingHint" : "saveCurrentLoginHint"),
+      ),
+    );
+  }
+});
+
 test("账号状态不可读显示恢复入口，不把未知状态当成尚未添加账号", () => {
   const html = renderAccounts({ status: null, quotas: null });
   const empty = accountEmptyState(html);

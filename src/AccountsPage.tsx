@@ -529,12 +529,17 @@ export function AccountsPage({
             <button
               data-guide="accounts-save"
               className={`button ${unsavedCurrentLogin ? "primary" : "secondary subtle"} hero-action`}
-              title={t("saveCurrentLoginHint")}
+              title={t(
+                active?.pendingLogin
+                  ? "saveCurrentPendingHint"
+                  : "saveCurrentLoginHint",
+              )}
               aria-label={t("saveCurrentLogin")}
               disabled={
                 isPublicDemo ||
                 busy ||
                 !status?.activeAccountId ||
+                active?.pendingLogin ||
                 !status.supported
               }
               onClick={() => onSave(active?.label ?? t("workAccount"))}

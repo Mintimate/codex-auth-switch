@@ -109,6 +109,7 @@
   "saveCurrentLogin": "Save current login",
   "saveCurrentLoginCompact": "Save current",
   "saveCurrentLoginHint": "Add the current login to the local vault",
+  "saveCurrentPendingHint": "This account has a new sign-in ready. Switch to it before saving the current login.",
   "loginNewAccount": "Log in to another account",
   "loginNewAccountHint": "Choose local Codex sign-in or OAuth sign-in",
   "importAuth": "Import one-time Auth transfer",
