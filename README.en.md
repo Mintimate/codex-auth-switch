@@ -73,7 +73,7 @@ Codex Auth Switch saves and switches multiple Codex ChatGPT logins on one device
 | Call monitor                 | Inspect local command executions, file edits, MCP tools, and web searches in a rolling window via session/turn flow graphs and filterable timelines                                         |
 | Subscription quotas          | Search and compare quotas, recovery timelines, full resets, daily activity heatmaps, and 30-day quota history (auto-refreshes every 15 min in background)                                   |
 | Subscription value simulator | Estimate reference API costs for 7 / 30 days of usage using [OpenAI public pricing](https://developers.openai.com/api/docs/pricing), with presets, share sliders, and dual-model comparison |
-| Labs                         | Local Codex login (experimental), light/dark theme palettes, one-time legacy project merge, Windows Store startup repair, and redacted diagnostic logs                                      |
+| Labs                         | Light/dark theme palettes, one-time legacy project merge, Windows Store startup repair, and redacted diagnostic logs                                                                        |
 | Settings                     | Language, private mode, startup page, switching/restart mode, proxy, background refresh & cache cleanup, read-only diagnostics, and GitHub / CNB signed updates                             |
 
 ## Interface Preview
@@ -159,7 +159,9 @@ Download the installer for your platform from [Releases](https://github.com/Mint
 ## Quick Start
 
 1. **Enable file-based credential storage**: Open **Codex config** and set **Credential storage** to **File** (writes `cli_auth_credentials_store = "file"` to `CODEX_HOME/config.toml`). Existing storage modes are never altered automatically; saving the current account, switching, and quota checks require file mode.
-2. **Save or add an account**: Save the active ChatGPT login, or click **Add account** — supports **OAuth device code sign-in**, plus experimental **Local Codex browser sign-in** when enabled in **Labs**.
+2. Select **Save current** or **Log in to another account**. Each time you open the sign-in dialog, the app checks your local Codex installation in an isolated directory.
+   - **Local Codex sign-in** is preselected when the check succeeds. Browser authorization saves the account so you can switch later. If you reauthorize the active account, switch to the new sign-in before saving the current login again.
+   - **OAuth device code sign-in** is preselected if Codex cannot start or reports an incompatible version. Request a code to continue. Authorization saves and switches accounts automatically. Restart Codex to apply the change. This app will remove device code sign-in in a future release.
 3. **Switch accounts**: Click **Switch** and choose **Switch only** or **Switch and restart** (asks every time by default). Switching writes back the previous account's latest tokens and atomically replaces `auth.json`; auto-restart supports macOS / Windows desktop clients only (see [Windows restart validation (Chinese)](docs/windows-restart-validation.md)), while Linux or custom `CODEX_HOME` setups should use **Switch only** and restart manually.
 4. **Transfer across devices (optional)**: Move credentials once via QR code or clipboard. Stop Codex on the sender first, then restart Codex on the receiver after import completes.
 
@@ -172,7 +174,8 @@ CODEX_HOME/auth.json  ⟷  Codex Auth Switch (Tauri + Rust)  ⟷  accounts.v1.js
 - **Local-only and credential isolation**: No backend or telemetry; Rust handles all auth reads, transfers, and writes so raw tokens never enter the frontend, errors, or logs. On macOS/Linux, app-data dirs use `0700` and vaults/temp auth files use `0600`.
 - **Minimal reads and auth separation**: Token usage and call monitoring read local session metadata only — never prompts, command arguments, or replies. API Key auth stays strictly separate from ChatGPT subscriptions.
 - **Compatibility layers**: Device OAuth, direct HTTP quota fallback, desktop auto-restart, local log monitoring, legacy project merge, and Windows startup repair are isolated compatibility implementations, not officially guaranteed APIs.
-- **Limitations**: Saving, switching, quota queries, and value simulation require `file` credential storage (local Token usage does not); Device Code remains beta; the App Server does not expose subscription expiry; value simulation uses editable assumptions and public standard rates, not actual bills.
+- **Local Codex sign-in** can save a new login in `auto` or `keyring` mode. Saving the current account, switching, quota queries and value simulation require `file` mode. Local token usage works in all modes. Device Code remains in beta.
+- **Value simulation** estimates costs using editable assumptions and published rates. Refer to your bill for actual charges. The App Server does not expose subscription expiry.
 
 > [!WARNING]
 > OAuth pairing codes and one-time Auth transfers grant account access. Share them only with the account owner, and stop using the account on the sending device after transferring.
