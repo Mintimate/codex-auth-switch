@@ -1028,10 +1028,18 @@ function App() {
       <HostedLoginDialog
         login={hostedLogin}
         onChange={setHostedLogin}
-        onSaved={async () => {
+        onSaved={async (profileId) => {
           const latest = await getStatus();
           statusRef.current = latest;
           setStatus(latest);
+          // 登录成功即可切换，额度查询只针对已保存的成员，失败也不阻塞切换。
+          if (
+            latest.supported &&
+            profileId &&
+            latest.accounts.some((account) => account.id === profileId)
+          ) {
+            void refreshQuotas(profileId);
+          }
         }}
         onSwitch={async (id) => {
           if (!statusRef.current?.supported) {

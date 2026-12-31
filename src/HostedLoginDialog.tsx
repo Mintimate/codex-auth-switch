@@ -37,7 +37,7 @@ export const hostedActive = (login: HostedLoginStatus) =>
 type Props = {
   login: HostedLoginStatus | null;
   onChange: (login: HostedLoginStatus | null) => void;
-  onSaved: () => Promise<void>;
+  onSaved: (profileId: string | null) => Promise<void>;
   onSwitch: (id: string) => Promise<void>;
   onDevice: () => void;
   requiresFileStorage: boolean;
@@ -112,7 +112,7 @@ export function HostedLoginDialog(props: Props) {
     savedRef.current = id;
     setActionError(null);
     void propsRef.current
-      .onSaved()
+      .onSaved(login.profileId)
       .then(() => {
         if (propsRef.current.login?.sessionId === id) setSavedReady(true);
       })
