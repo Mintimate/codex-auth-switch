@@ -823,6 +823,8 @@ const call = <T>(command: string, args?: Record<string, unknown>) => {
         checkedAt: Math.floor(Date.now() / 1000),
       } as T);
     }
+    if (command === "check_hosted_login_runtime")
+      return Promise.resolve(undefined as T);
     if (command === "start_hosted_login") {
       previewHostedLogin = {
         sessionId: "preview-hosted",
@@ -1173,6 +1175,8 @@ export const installAppUpdate = () => call<boolean>("install_app_update");
 export const saveCurrent = (label: string) =>
   call<AppStatus>("save_current", { label });
 
+export const checkHostedLoginRuntime = () =>
+  call<void>("check_hosted_login_runtime");
 export const startHostedLogin = (label: string) =>
   call<HostedLoginStatus>("start_hosted_login", { label });
 export const getHostedLogin = () =>

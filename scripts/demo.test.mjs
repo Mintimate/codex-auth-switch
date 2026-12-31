@@ -66,6 +66,7 @@ test("登录、凭据、账号、配置与更新操作都在 API 边界拒绝", 
   const profileId = before.accounts[0].id;
   for (const action of [
     () => api.saveCurrent("demo"),
+    () => api.checkHostedLoginRuntime(),
     () => api.startHostedLogin("demo"),
     () => api.cancelHostedLogin("demo"),
     () => api.openHostedLogin("demo"),

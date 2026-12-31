@@ -28,6 +28,7 @@ use tokio::{
 };
 
 const RPC_TIMEOUT: Duration = Duration::from_secs(25);
+const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const STOP_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_MESSAGE: usize = 1024 * 1024;
@@ -411,6 +412,34 @@ fn spawn(home: &Path) -> Result<Child, LoginError> {
     Err(LoginError::Unavailable)
 }
 
+// 沿用实际登录的可执行文件、配置和隔离目录。只检查启动及账号读取协议，
+// 不创建登录会话、不申请授权地址，也不读取真实 Home 的凭据。
+pub(crate) async fn check_runtime(manager: &AccountManager) -> Result<(), LoginError> {
+    check_runtime_with(manager, spawn, PROBE_TIMEOUT).await
+}
+
+async fn check_runtime_with(
+    manager: &AccountManager,
+    spawn_process: impl FnOnce(&Path) -> Result<Child, LoginError>,
+    limit: Duration,
+) -> Result<(), LoginError> {
+    let home = create_home(manager)?;
+    let mut child = spawn_process(home.path())?;
+    let result = timeout(limit, async {
+        let mut rpc = Rpc::take(&mut child)?;
+        rpc.initialize().await?;
+        let result = rpc.read_account().await?;
+        if !matches!(result.get("account"), Some(Value::Null | Value::Object(_))) {
+            return Err(LoginError::InvalidResponse);
+        }
+        Ok(())
+    })
+    .await;
+    stop(&mut child).await?;
+    home.close().map_err(|_| LoginError::Cleanup)?;
+    result.unwrap_or(Err(LoginError::Expired))
+}
+
 struct Rpc {
     input: ChildStdin,
     output: BufReader<ChildStdout>,
@@ -518,14 +547,28 @@ impl Rpc {
         result?
     }
 
+    async fn initialize(&mut self) -> Result<(), LoginError> {
+        let params = json!({"clientInfo": {
+            "name": "codex_auth_switch",
+            "title": "Codex Auth Switch",
+            "version": env!("CARGO_PKG_VERSION")
+        }});
+        self.request(0, "initialize", params).await?;
+        self.write(json!({"method":"initialized","params":{}}))
+            .await
+    }
+
+    async fn read_account(&mut self) -> Result<Value, LoginError> {
+        self.request(2, "account/read", json!({"refreshToken":false}))
+            .await
+    }
+
     async fn authorize(
         &mut self,
         state: &HostedLoginState,
         id: &str,
     ) -> Result<Option<String>, LoginError> {
-        self.request(0, "initialize", json!({"clientInfo":{"name":"codex_auth_switch","title":"Codex Auth Switch","version":env!("CARGO_PKG_VERSION")}})).await?;
-        self.write(json!({"method":"initialized","params":{}}))
-            .await?;
+        self.initialize().await?;
         let result = self
             .request(1, "account/login/start", json!({"type":"chatgpt"}))
             .await?;
@@ -555,9 +598,7 @@ impl Rpc {
                 break;
             }
         }
-        let account = self
-            .request(2, "account/read", json!({"refreshToken":false}))
-            .await?;
+        let account = self.read_account().await?;
         let account = account.get("account").ok_or(LoginError::InvalidResponse)?;
         if account.get("type").and_then(Value::as_str) != Some("chatgpt") {
             return Err(LoginError::InvalidResponse);
@@ -868,6 +909,74 @@ while read -r remaining; do :; done
         .await
         .unwrap();
         state.status().await.unwrap()
+    }
+
+    #[test]
+    fn runtime_check_handles_missing_installation_without_opening_the_vault() {
+        tauri::async_runtime::block_on(async {
+            let root = tempfile::TempDir::new().unwrap();
+            let manager =
+                AccountManager::new(root.path().join("real-home"), root.path().join("vault"));
+            let result =
+                check_runtime_with(&manager, |_| Err(LoginError::Unavailable), PROBE_TIMEOUT).await;
+            assert_eq!(result, Err(LoginError::Unavailable));
+            assert!(!manager.codex_home_path().exists());
+            assert!(!manager.vault_path().exists());
+            assert_eq!(
+                fs::read_dir(root_dir(&manager).unwrap()).unwrap().count(),
+                0
+            );
+        });
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn runtime_check_is_read_only_and_cleans_up_on_failure_or_timeout() {
+        const CHECK: &str = r#"
+read -r init
+case "$init" in *'"method":"initialize"'*) ;; *) exit 1 ;; esac
+printf '%s\n' '{"id":0,"result":{}}'
+read -r ready
+case "$ready" in *'"method":"initialized"'*) ;; *) exit 1 ;; esac
+read -r request
+case "$request" in *'"method":"account/read"'*'"refreshToken":false'*) ;; *) exit 1 ;; esac
+"#;
+        tauri::async_runtime::block_on(async {
+            let root = tempfile::TempDir::new().unwrap();
+            let manager =
+                AccountManager::new(root.path().join("real-home"), root.path().join("vault"));
+            for (reply, expected) in [
+                (r#"{"id":2,"result":{"account":null}}"#, Ok(())),
+                (
+                    r#"{"id":2,"error":{"code":-32601}}"#,
+                    Err(LoginError::Unsupported),
+                ),
+                (r#"{"id":2,"result":{}}"#, Err(LoginError::InvalidResponse)),
+                (
+                    r#"{"id":2,"result":{"account":false}}"#,
+                    Err(LoginError::InvalidResponse),
+                ),
+            ] {
+                let script = format!("{CHECK}\nprintf '%s\\n' '{reply}'\nread -r more");
+                let result =
+                    check_runtime_with(&manager, |home| Ok(fake(&script, home)), PROBE_TIMEOUT)
+                        .await;
+                assert_eq!(result, expected);
+            }
+            let result = check_runtime_with(
+                &manager,
+                |home| Ok(fake("read -r init; read -r another", home)),
+                Duration::from_millis(30),
+            )
+            .await;
+            assert_eq!(result, Err(LoginError::Expired));
+            assert!(!manager.codex_home_path().exists());
+            assert!(!manager.vault_path().exists());
+            assert_eq!(
+                fs::read_dir(root_dir(&manager).unwrap()).unwrap().count(),
+                0
+            );
+        });
     }
 
     #[test]

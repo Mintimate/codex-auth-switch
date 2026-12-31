@@ -431,6 +431,12 @@ async fn start_device_login(
 }
 
 #[tauri::command]
+async fn check_hosted_login_runtime(app: AppHandle) -> Result<(), hosted_login::LoginError> {
+    let manager = account_manager(&app).map_err(|_| hosted_login::LoginError::Storage)?;
+    hosted_login::check_runtime(&manager).await
+}
+
+#[tauri::command]
 async fn start_hosted_login(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -794,6 +800,7 @@ pub fn run() {
             start_device_login,
             poll_device_login,
             cancel_device_login,
+            check_hosted_login_runtime,
             start_hosted_login,
             get_hosted_login,
             cancel_hosted_login,
